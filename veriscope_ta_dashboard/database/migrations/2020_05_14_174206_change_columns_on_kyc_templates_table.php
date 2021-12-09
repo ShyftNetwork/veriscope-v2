@@ -28,7 +28,7 @@ class ChangeColumnsOnKycTemplatesTable extends Migration
     {
         Schema::table('kyc_templates', function (Blueprint $table) {
             $table->string('beneficiary_kyc', 255)->change();
-            $table->string('sender_kyc', 510)->change();
+            $table->string('sender_kyc', 255)->change();
         });
     }
 }
