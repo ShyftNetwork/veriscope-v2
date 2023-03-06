@@ -31,6 +31,7 @@ class CreateKycTemplateRequest extends FormRequest
     {
         return [
             'attestation_hash'      => 'required|exists:App\SmartContractAttestation,attestation_hash',
+            'ta_account'            => ['required','exists:App\TrustAnchor,account_address', new CryptoAddress('ETH')],
             'user_account'          => ['required', new CryptoAddress('ETH')],
             'user_public_key'       => ['required', new CryptoPublicKey($this->get('user_account'))],
             'user_signature'        => 'required',
