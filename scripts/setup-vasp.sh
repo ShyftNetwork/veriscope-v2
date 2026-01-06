@@ -102,7 +102,7 @@ echo "+ Service user will be $SERVICE_USER"
 function create_sealer_pk {
 	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
 
-	su $SERVICE_USER -c "npm install web3 dotenv"
+	su $SERVICE_USER -c "npm install --legacy-peer-deps web3 dotenv"
 	local OUTPUT=$(node -e 'require("./create-account").trustAnchorCreateAccount()')
 	SEALERACCT=$(echo $OUTPUT | jq -r '.address')
 	SEALERPK=$(echo $OUTPUT | jq -r '.privateKey');
@@ -144,8 +144,8 @@ function install_redis_bloom {
 	 mv /tmp/redis.conf /etc/redis/redis.conf
 	 systemctl restart redis-server
 
-	 sed -i 's/^.*post_max_size.*/post_max_size = 128M/' /etc/php/8.2/fpm/php.ini
-	 sed -i 's/^.*upload_max_filesize .*/upload_max_filesize = 128M/'  /etc/php/8.2/fpm/php.ini
+	 sed -i 's/^.*post_max_size.*/post_max_size = 128M/' /etc/php/8.4/fpm/php.ini
+	 sed -i 's/^.*upload_max_filesize .*/upload_max_filesize = 128M/'  /etc/php/8.4/fpm/php.ini
 	 if grep -q client_max_body_size $NGINX_CFG; then
     echo "NGINX config already has been already updated"
 	 else
@@ -164,7 +164,7 @@ function install_redis_bloom {
  	 chown -R $SERVICE_USER .
 	 su $SERVICE_USER -c "composer update"
 
-	 systemctl restart php8.2-fpm
+	 systemctl restart php8.4-fpm
  	 systemctl restart nginx
 
 	else
@@ -198,15 +198,33 @@ function create_postgres_trustanchor_db {
 
 function refresh_dependencies() {
   apt-get -y  update
-  apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat
-	add-apt-repository >/dev/null -yn ppa:ondrej/php
-	add-apt-repository >/dev/null -yn ppa:ondrej/nginx
+  apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
+
+	# Check Ubuntu version to determine if PPAs are needed
+	local ubuntu_version=$(lsb_release -rs 2>/dev/null || echo "24.04")
+	local ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "unknown")
+	echo_info "Detected Ubuntu $ubuntu_version ($ubuntu_codename)"
+
+	# Only add PPAs for Ubuntu versions known to be supported (< 25.04)
+	# Newer Ubuntu versions ship with PHP 8.4 in default repos
+	if [ "$(echo "$ubuntu_version < 25.00" | bc 2>/dev/null || echo 0)" -eq 1 ]; then
+		echo_info "Adding ondrej/php and ondrej/nginx PPAs..."
+		add-apt-repository -y ppa:ondrej/php || echo_warn "Failed to add ondrej/php PPA"
+		add-apt-repository -y ppa:ondrej/nginx || echo_warn "Failed to add ondrej/nginx PPA"
+	else
+		echo_info "Skipping PPAs (Ubuntu $ubuntu_version has PHP 8.4 in default repos)"
+	fi
+
+	# Update package lists after adding PPAs
+	apt-get -y update
+
 	# nodesource's script does an apt update
-	curl -fsSL https://deb.nodesource.com/setup_14.x | sudo -E bash -
+	curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 
 	DEBIAN_FRONTEND=noninteractive apt -y upgrade
 
-	DEBIAN_FRONTEND=noninteractive apt-get -qq -y -o Acquire::https::AllowRedirect=false install  vim git libsnappy-dev libc6-dev libc6 unzip make jq ntpdate moreutils php8.2-fpm php8.2-dom php8.2-zip php8.2-mbstring php8.2-curl php8.2-dom php8.2-gd php8.2-imagick php8.2-pgsql php8.2-gmp php8.2-redis php8.2-mbstring nodejs build-essential postgresql nginx pwgen certbot
+	# Install PHP 8.4 and required packages
+	DEBIAN_FRONTEND=noninteractive apt-get -qq -y -o Acquire::https::AllowRedirect=false install  vim git libsnappy-dev libc6-dev libc6 unzip make jq moreutils php8.4-fpm php8.4-dom php8.4-zip php8.4-mbstring php8.4-curl php8.4-gd php8.4-imagick php8.4-pgsql php8.4-gmp php8.4-redis nodejs build-essential postgresql nginx pwgen certbot
 	apt-get install -y protobuf-compiler libtiff5-dev libjpeg8-dev libopenjp2-7-dev zlib1g-dev \
     libfreetype6-dev liblcms2-dev libwebp-dev tcl8.6-dev tk8.6-dev python3-tk python3-pip \
     libharfbuzz-dev libfribidi-dev libxcb1-dev
@@ -295,7 +313,7 @@ function install_or_update_nethermind() {
 				"Enabled": true,
 				"Host": "0.0.0.0",
 				"Port": 8545,
-				"EnabledModules": ["Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Personal", "Proof", "Net", "Health", "Rpc"]
+				"EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Personal", "Proof", "Net", "Health", "Rpc"]
 			},
 			"Aura": {
 				"ForceSealing": true,
@@ -418,7 +436,7 @@ function setup_nginx {
 	} ' >$NGINX_CFG
 
 	systemctl enable nginx
-	systemctl restart php8.2-fpm
+	systemctl restart php8.4-fpm
 	systemctl restart nginx
 }
 
@@ -431,7 +449,7 @@ function install_or_update_nodejs {
 	chown -R $SERVICE_USER $INSTALL_ROOT/veriscope_ta_node
 
 	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
-	su $SERVICE_USER -c "npm install"
+	su $SERVICE_USER -c "npm install --legacy-peer-deps"
 	popd >/dev/null
 
 	pushd >/dev/null $INSTALL_ROOT/
@@ -467,7 +485,7 @@ function install_or_update_laravel {
 	regenerate_webhook_secret;
 
 	echo "Setting up node.js elements of PHP application..."
-	su $SERVICE_USER -c "npm install"
+	su $SERVICE_USER -c "npm install --legacy-peer-deps"
 	su $SERVICE_USER -c "npm run development"
 
 	echo "Setting up PHP and deploying..."

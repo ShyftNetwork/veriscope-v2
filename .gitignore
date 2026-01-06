@@ -17,3 +17,13 @@ infra/terraform/instances/instances.json
 infra/cloudformation/packaged-iac-bootstrap.yaml
 infra/configure/scripts/*venv*
 infra/terraform/scripts/__pycache__/*
+.env.bak
+.env
+
+# Auto-generated Docker configuration files
+docker-scripts/nginx/nginx-ssl.conf
+
+veriscope_ta_dashboard/.env
+backups/*CODE_QUALITY.md
+docker-scripts/CODE_QUALITY.md
+DOCKER.md
