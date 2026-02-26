@@ -60,7 +60,7 @@ stop_services() {
     docker compose -f "$COMPOSE_FILE" --profile production stop certbot 2>/dev/null || true
     docker compose -f "$COMPOSE_FILE" --profile production rm -f certbot 2>/dev/null || true
 
-    if ! docker compose -f "$COMPOSE_FILE" down; then
+    if ! docker compose -f "$COMPOSE_FILE" stop; then
         echo_error "Failed to stop services"
         return 1
     fi
