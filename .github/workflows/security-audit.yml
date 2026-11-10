@@ -1,0 +1,86 @@
+name: Dependency security audit
+
+# Fails when a dependency with a known advisory is locked in. Runs on every
+# push/PR that touches a manifest or lock file, and weekly so new advisories
+# against unchanged locks still surface.
+on:
+  push:
+    paths:
+      - 'veriscope_ta_dashboard/composer.json'
+      - 'veriscope_ta_dashboard/composer.lock'
+      - 'veriscope_ta_dashboard/package.json'
+      - 'veriscope_ta_dashboard/package-lock.json'
+      - 'veriscope_ta_node/package.json'
+      - 'veriscope_ta_node/package-lock.json'
+      - '.github/workflows/security-audit.yml'
+  pull_request:
+    paths:
+      - 'veriscope_ta_dashboard/composer.json'
+      - 'veriscope_ta_dashboard/composer.lock'
+      - 'veriscope_ta_dashboard/package.json'
+      - 'veriscope_ta_dashboard/package-lock.json'
+      - 'veriscope_ta_node/package.json'
+      - 'veriscope_ta_node/package-lock.json'
+      - '.github/workflows/security-audit.yml'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  composer-audit:
+    name: composer audit (dashboard)
+    runs-on: ubuntu-24.04
+    # Laravel 11 is end of life and its open advisories have no 11.x fix, so this
+    # job is advisory until the Laravel 12 upgrade lands. Flip to false then.
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: veriscope_ta_dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+      - name: Validate manifest and lock agree
+        run: composer validate --no-check-publish --strict
+      - name: Audit locked dependencies
+        run: composer audit --locked --no-dev
+
+  npm-audit-ta-node:
+    name: npm audit (TA node)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: veriscope_ta_node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Lock file matches manifest
+        run: npm ci --ignore-scripts --omit=dev
+      - name: Audit production dependencies
+        # The signing node runs this code; fail on anything high or critical
+        run: npm audit --omit=dev --audit-level=high
+
+  npm-audit-dashboard:
+    name: npm audit (dashboard frontend)
+    runs-on: ubuntu-24.04
+    # The Laravel Mix / webpack 4 tooling and the Vue 2 runtime set carry
+    # findings that need the Mix-to-Vite and Vue upgrade. Advisory until then.
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: veriscope_ta_dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit runtime dependencies
+        # Frontend deps are mostly build tooling; only the shipped runtime set is gated
+        run: npm audit --omit=dev --audit-level=critical
