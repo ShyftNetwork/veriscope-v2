@@ -243,7 +243,7 @@ reset_volumes() {
     local removed=0
     local failed=0
 
-    for volume in postgres_data redis_data app_data artifacts; do
+    for volume in postgres_data postgres17_data redis_data app_data artifacts; do
         local volume_name="${project_name}_${volume}"
         if docker volume inspect "$volume_name" >/dev/null 2>&1; then
             if docker volume rm "$volume_name" 2>/dev/null; then
@@ -273,7 +273,7 @@ reset_volumes() {
 # Returns: 0 on success (always succeeds, missing volumes are ok)
 remove_data_volumes() {
     local project_name="${1:-$(get_project_name)}"
-    local volumes_to_remove="${2:-postgres_data redis_data app_data artifacts}"
+    local volumes_to_remove="${2:-postgres_data postgres17_data redis_data app_data artifacts}"
     local verbose="${3:-true}"
 
     local removed=0
@@ -344,6 +344,7 @@ destroy_services() {
         1)
             echo_warn "Removing ALL volumes including Nethermind blockchain data..."
             docker volume rm "${project_name}_postgres_data" 2>/dev/null || true
+            docker volume rm "${project_name}_postgres17_data" 2>/dev/null || true
             docker volume rm "${project_name}_redis_data" 2>/dev/null || true
             docker volume rm "${project_name}_nethermind_data" 2>/dev/null || true
             docker volume rm "${project_name}_certbot_conf" 2>/dev/null || true
@@ -355,6 +356,7 @@ destroy_services() {
         2)
             echo_warn "Removing PostgreSQL and Redis volumes (preserving Nethermind)..."
             docker volume rm "${project_name}_postgres_data" 2>/dev/null || true
+            docker volume rm "${project_name}_postgres17_data" 2>/dev/null || true
             docker volume rm "${project_name}_redis_data" 2>/dev/null || true
             docker volume rm "${project_name}_app_data" 2>/dev/null || true
             docker volume rm "${project_name}_artifacts" 2>/dev/null || true

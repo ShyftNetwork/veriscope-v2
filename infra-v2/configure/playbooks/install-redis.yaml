@@ -1,72 +1,198 @@
 ---
-- name: Install and configure Redis Stack Server (includes RedisBloom)
+# Install Redis Open Source 8 from packages.redis.io on web hosts.
+#
+# Redis 8 ships the probabilistic (RedisBloom), JSON, search and time-series
+# modules inside redis-server, so the separate redis-stack-server package is
+# no longer needed. Redis Stack is end of life and has no fix for the May 2026
+# RESTORE/RedisBloom RCE CVEs (CVE-2026-25243, CVE-2026-25589 and friends),
+# fixed from Redis 8.2.6 / 8.4.3 / 8.6.3.
+#
+# Also sets requirepass, binds to localhost, and writes the password into the
+# dashboard .env (REDIS_PASSWORD) and the TA node .env (REDIS_URI). Existing
+# Redis Stack data is preserved: its dump.rdb is copied into /var/lib/redis
+# and Redis 8 loads it, module data included.
+- name: Install and configure Redis 8
   hosts: web
   become: true
+  gather_facts: true
   vars:
-    redis_stack_version: "7.2.0-v9"
+    redis_min_version: "8.2.6"
+    redis_conf: /etc/redis/redis.conf
+    veriscope_root: /opt/veriscope
   tasks:
 
-    # Determine Ubuntu codename for Redis repository
-    # Redis Stack is only available up to Ubuntu 22.04 (jammy), not 24.04+
-    # Using jammy packages works fine on newer Ubuntu versions
-    - name: Map Ubuntu codename for Redis repository
-      ansible.builtin.set_fact:
-        redis_codename: "{{ 'jammy' if ansible_distribution_release in ['questing', 'plucky', 'oracular', 'noble'] else ansible_distribution_release }}"
-
-    - name: Display Redis repository codename
-      ansible.builtin.debug:
-        msg: "Using Redis Stack repository for Ubuntu {{ redis_codename }}{{ ' (mapped from ' + ansible_distribution_release + ')' if redis_codename != ansible_distribution_release else '' }}"
-
-    # Add Redis Stack repository
-    - name: Add Redis GPG key
+    - name: Add Redis GPG key - Install Redis
       ansible.builtin.shell:
-        cmd: curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+        cmd: curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg && chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
         creates: /usr/share/keyrings/redis-archive-keyring.gpg
 
-    - name: Add Redis Stack repository
+    - name: Add Redis repository - Install Redis
       ansible.builtin.apt_repository:
-        repo: "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb {{ redis_codename }} main"
+        repo: "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb {{ ansible_distribution_release }} main"
         state: present
         filename: redis
 
-    - name: Update apt cache
+    - name: Check for Redis Stack - Install Redis
+      ansible.builtin.command: dpkg -s redis-stack-server
+      register: stack_pkg
+      changed_when: false
+      failed_when: false
+
+    - name: Migrate from Redis Stack - Install Redis
+      when: stack_pkg.rc == 0
+      block:
+        - name: Persist Redis Stack data - Install Redis
+          ansible.builtin.command: redis-cli SAVE
+          failed_when: false
+          changed_when: false
+
+        - name: Stop and disable redis-stack-server - Install Redis
+          ansible.builtin.systemd:
+            name: redis-stack-server
+            state: stopped
+            enabled: false
+          failed_when: false
+
+        - name: Locate Redis Stack dump - Install Redis
+          ansible.builtin.stat:
+            path: /var/lib/redis-stack/dump.rdb
+          register: stack_dump
+
+        - name: Back up Redis Stack dump - Install Redis
+          ansible.builtin.copy:
+            src: /var/lib/redis-stack/dump.rdb
+            dest: "/root/redis-stack-dump-{{ ansible_date_time.iso8601_basic_short }}.rdb"
+            remote_src: true
+            mode: '0600'
+          when: stack_dump.stat.exists
+
+        - name: Remove redis-stack-server - Install Redis
+          ansible.builtin.apt:
+            name: redis-stack-server
+            state: absent
+
+    - name: Install Redis 8 - Install Redis
       ansible.builtin.apt:
+        name: redis
+        state: latest
         update_cache: true
 
-    # Install Redis Stack Server with version locking
-    - name: Install Redis Stack Server {{ redis_stack_version }}
-      ansible.builtin.apt:
-        name: "redis-stack-server={{ redis_stack_version }}"
-        state: present
-      register: redis_install
-      ignore_errors: true
-
-    # Fallback to latest if specific version unavailable
-    - name: Install latest Redis Stack Server (fallback)
-      ansible.builtin.apt:
-        name: redis-stack-server
-        state: present
-      when: redis_install is failed
-
-    # Verify RedisBloom module is loaded
-    - name: Verify RedisBloom module
-      ansible.builtin.shell:
-        cmd: redis-cli MODULE LIST | grep -q "bf"
-      register: redisbloom_check
-      ignore_errors: true
+    - name: Read installed Redis version - Install Redis
+      ansible.builtin.shell: redis-server --version | sed -E 's/.*v=([0-9.]+).*/\1/'
+      register: redis_ver
       changed_when: false
 
-    - name: Display RedisBloom status
-      ansible.builtin.debug:
-        msg: "{{ 'RedisBloom module is loaded' if redisbloom_check.rc == 0 else 'Warning: RedisBloom module not detected' }}"
+    - name: Assert Redis meets minimum version - Install Redis
+      ansible.builtin.assert:
+        that: redis_ver.stdout is version(redis_min_version, '>=')
+        fail_msg: "Redis {{ redis_ver.stdout }} installed but {{ redis_min_version }} or newer is required (May 2026 RCE fixes)"
+        success_msg: "Redis {{ redis_ver.stdout }} installed"
 
-    # Enable and restart Redis Stack Server
-    - name: Enable redis-stack-server service
+    - name: Restore Redis Stack data into Redis 8 - Install Redis
+      when: stack_pkg.rc == 0 and stack_dump.stat.exists
+      block:
+        - name: Stop redis-server before restoring - Install Redis
+          ansible.builtin.systemd:
+            name: redis-server
+            state: stopped
+        - name: Copy dump into /var/lib/redis - Install Redis
+          ansible.builtin.copy:
+            src: /var/lib/redis-stack/dump.rdb
+            dest: /var/lib/redis/dump.rdb
+            remote_src: true
+            owner: redis
+            group: redis
+            mode: '0660'
+            force: false
+
+    - name: Harden redis.conf - Install Redis
+      ansible.builtin.lineinfile:
+        path: "{{ redis_conf }}"
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        backup: true
+      loop:
+        - { regexp: '^supervised ', line: 'supervised systemd' }
+        - { regexp: '^#?\s*bind ', line: 'bind 127.0.0.1 -::1' }
+        - { regexp: '^#?\s*protected-mode ', line: 'protected-mode yes' }
+      notify: restart redis
+
+    - name: Read existing requirepass - Install Redis
+      ansible.builtin.shell: "grep -E '^requirepass ' {{ redis_conf }} | awk '{print $2}' | tr -d '\"'"
+      register: existing_pw
+      changed_when: false
+      failed_when: false
+
+    - name: Read existing dashboard REDIS_PASSWORD - Install Redis
+      ansible.builtin.shell: "grep -E '^REDIS_PASSWORD=' {{ veriscope_root }}/veriscope_ta_dashboard/.env | cut -d= -f2- | tr -d '\"' | grep -v '^null$'"
+      register: dashboard_pw
+      changed_when: false
+      failed_when: false
+
+    - name: Choose Redis password - Install Redis
+      ansible.builtin.set_fact:
+        redis_password: "{{ existing_pw.stdout if existing_pw.stdout else (dashboard_pw.stdout if dashboard_pw.stdout else lookup('password', '/dev/null length=48 chars=ascii_letters,digits')) }}"
+      no_log: true
+
+    - name: Set requirepass - Install Redis
+      ansible.builtin.lineinfile:
+        path: "{{ redis_conf }}"
+        regexp: '^#?\s*requirepass '
+        line: "requirepass {{ redis_password }}"
+      no_log: true
+      notify: restart redis
+
+    - name: Write REDIS_PASSWORD to dashboard .env - Install Redis
+      ansible.builtin.lineinfile:
+        path: "{{ veriscope_root }}/veriscope_ta_dashboard/.env"
+        regexp: '^REDIS_PASSWORD='
+        line: "REDIS_PASSWORD={{ redis_password }}"
+        create: false
+      no_log: true
+      failed_when: false
+
+    - name: Write REDIS_URI to TA node .env - Install Redis
+      ansible.builtin.lineinfile:
+        path: "{{ veriscope_root }}/veriscope_ta_node/.env"
+        regexp: '^REDIS_URI='
+        line: "REDIS_URI=redis://:{{ redis_password }}@127.0.0.1:6379"
+        create: false
+      no_log: true
+      failed_when: false
+
+    - name: Enable and start redis-server - Install Redis
       ansible.builtin.systemd:
-        name: redis-stack-server
+        name: redis-server
         enabled: true
+        state: started
 
-    - name: Restart redis-stack-server service
+    - name: Flush handlers - Install Redis
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify authenticated PING - Install Redis
+      ansible.builtin.command: redis-cli ping
+      environment:
+        REDISCLI_AUTH: "{{ redis_password }}"
+      register: redis_ping
+      changed_when: false
+      no_log: true
+      failed_when: "'PONG' not in redis_ping.stdout"
+
+    - name: Verify bloom module - Install Redis
+      ansible.builtin.shell: redis-cli MODULE LIST | grep -q '"bf"'
+      environment:
+        REDISCLI_AUTH: "{{ redis_password }}"
+      register: bloom_check
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Report - Install Redis
+      ansible.builtin.debug:
+        msg: "Redis {{ redis_ver.stdout }} running with requirepass; bloom module {{ 'available' if bloom_check.rc == 0 else 'NOT detected (check the redis package came from packages.redis.io)' }}"
+
+  handlers:
+    - name: restart redis
       ansible.builtin.systemd:
-        name: redis-stack-server
+        name: redis-server
         state: restarted

@@ -19,7 +19,7 @@ restart_all_services() {
     systemctl restart ta-schedule
     systemctl restart nginx
     systemctl restart postgresql
-    systemctl restart redis.service
+    systemctl restart redis-server
     systemctl restart ta-node-1
     systemctl restart horizon || true
 
@@ -46,7 +46,7 @@ start_services() {
     echo_info "Starting all Veriscope services..."
 
     systemctl start postgresql
-    systemctl start redis.service
+    systemctl start redis-server
     systemctl start nethermind
     systemctl start nginx
     systemctl start ta
@@ -61,7 +61,7 @@ start_services() {
 
 show_status() {
     echo_info "Showing service status..."
-    systemctl status nethermind ta ta-wss ta-schedule ta-node-1 nginx postgresql redis.service horizon | less
+    systemctl status nethermind ta ta-wss ta-schedule ta-node-1 nginx postgresql redis-server horizon | less
 }
 
 daemon_status() {

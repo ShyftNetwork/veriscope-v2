@@ -10,8 +10,39 @@ source "${SCRIPT_DIR}/helpers.sh"
 # NETHERMIND INSTALLATION
 # ============================================================================
 
+# Rewrite config keys that moved between Nethermind 1.25 and 1.39. Unknown keys
+# are only warned about, but the moved ones silently lose their effect: without
+# this a sealer upgraded in place would stop producing blocks (Init.IsMining ->
+# Mining.Enabled). Idempotent; requires jq.
+migrate_nethermind_config() {
+    local cfg="${1:-$NETHERMIND_CFG}"
+    [ -s "$cfg" ] || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        echo_warn "jq not found; cannot migrate ${cfg} for Nethermind 1.39. Install jq and re-run."
+        return 1
+    fi
+    if ! jq -e '(.Init.IsMining != null) or (.Init.StoreReceipts != null) or (.Pruning.Enabled != null) or (.Sync.FastBlocks != null)' "$cfg" >/dev/null; then
+        echo_info "✓ Nethermind config already uses 1.39 keys"
+        return 0
+    fi
+    echo_info "Migrating Nethermind config keys in ${cfg} for 1.39..."
+    cp -a "$cfg" "${cfg}.pre-1.39.bak"
+    jq '
+      # Init.IsMining -> Mining.Enabled
+      (if .Init.IsMining != null then .Mining = ((.Mining // {}) + {Enabled: .Init.IsMining}) | del(.Init.IsMining) else . end)
+      # Init.StoreReceipts -> Receipt.StoreReceipts
+      | (if .Init.StoreReceipts != null then .Receipt = ((.Receipt // {}) + {StoreReceipts: .Init.StoreReceipts}) | del(.Init.StoreReceipts) else . end)
+      # Pruning.Enabled (obsolete) -> Pruning.Mode
+      | (if .Pruning.Enabled != null then .Pruning = ((.Pruning // {}) + {Mode: (if .Pruning.Enabled then "Hybrid" else "None" end)}) | del(.Pruning.Enabled) else . end)
+      # Sync.FastBlocks was removed
+      | (if .Sync.FastBlocks != null then del(.Sync.FastBlocks) else . end)
+    ' "${cfg}.pre-1.39.bak" > "$cfg" || { cp -a "${cfg}.pre-1.39.bak" "$cfg"; echo_error "jq migration failed; config restored"; return 1; }
+    echo_info "✓ Config migrated (backup at ${cfg}.pre-1.39.bak)"
+    return 0
+}
+
 install_or_update_nethermind() {
-    echo_info "Installing Nethermind to $NETHERMIND_DEST for network: $VERISCOPE_TARGET"
+    echo_info "Installing Nethermind ${NETHERMIND_VERSION} to $NETHERMIND_DEST for network: $VERISCOPE_TARGET"
 
     wget -q -O /tmp/nethermind-dist.zip "$NETHERMIND_TARBALL"
     rm -rf $NETHERMIND_DEST/plugins
@@ -30,14 +61,14 @@ install_or_update_nethermind() {
         systemctl daemon-reload
     fi
 
+    migrate_nethermind_config "$NETHERMIND_CFG" || return 1
+
     if ! test -s $NETHERMIND_CFG; then
         echo_info "Creating Nethermind configuration..."
         echo '{
             "Init": {
                 "WebSocketsEnabled": true,
-                "StoreReceipts": true,
                 "EnableUnsecuredDevWallet": false,
-                "IsMining": true,
                 "ChainSpecPath": "shyftchainspec.json",
                 "BaseDbPath": "nethermind_db/vasp",
                 "LogFileName": "/var/log/nethermind.log",
@@ -63,6 +94,9 @@ install_or_update_nethermind() {
                 "AncientBodiesBarrier": 0,
                 "AncientReceiptsBarrier": 0
             },
+            "Mining": {
+                "Enabled": true
+            },
             "Aura": {
                 "ForceSealing": true,
                 "AllowAuRaPrivateChains": true
@@ -74,9 +108,10 @@ install_or_update_nethermind() {
                 "Slug": "/health"
             },
             "Pruning": {
-                "Enabled": false
+                "Mode": "None"
             },
             "Receipt": {
+                "StoreReceipts": true,
                 "TxLookupLimit": 0
             },
             "EthStats": {

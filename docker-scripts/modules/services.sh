@@ -375,8 +375,22 @@ health_check() {
         all_healthy=false
     fi
 
-    # Test Redis connection from app
-    if docker compose -f "$COMPOSE_FILE" exec -T app sh -c "php -r \"(new Redis())->connect('redis', 6379);\"" >/dev/null 2>&1; then
+    # Test Redis connection from app (authenticated; password from env or the mounted .env)
+    if docker compose -f "$COMPOSE_FILE" exec -T app php >/dev/null 2>&1 <<'PHPCHECK'
+<?php
+$r = new Redis();
+$r->connect('redis', 6379);
+$p = getenv('REDIS_PASSWORD') ?: '';
+if ($p === '' && is_readable('/var/www/html/.env')
+    && preg_match('/^REDIS_PASSWORD=(.*)$/m', file_get_contents('/var/www/html/.env'), $m)) {
+    $p = trim($m[1], " \t\r\n\"'");
+}
+if ($p !== '' && $p !== 'null') {
+    $r->auth($p);
+}
+exit($r->ping() ? 0 : 1);
+PHPCHECK
+    then
         echo_info "✓ App can connect to Redis"
     else
         echo_error "✗ App cannot connect to Redis"

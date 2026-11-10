@@ -51,3 +51,33 @@ generate_password() {
     local length=${1:-20}
     pwgen -B $length 1
 }
+
+# Returns 0 if $1 >= $2 (dotted version compare, e.g. php_version_ge 8.4.27 8.4.16)
+php_version_ge() {
+	[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
+# ----------------------------------------------------------------------------
+# Redis helpers
+# ----------------------------------------------------------------------------
+# Redis 8 is installed with requirepass. The password lives in the dashboard
+# .env (REDIS_PASSWORD) and the TA node .env (inside REDIS_URI). redis-cli
+# honours REDISCLI_AUTH, so export it once and every redis-cli call just works.
+load_redis_auth() {
+	local env_file="${INSTALL_ROOT:-/opt/veriscope}/veriscope_ta_dashboard/.env"
+	if [ -z "$REDISCLI_AUTH" ] && [ -f "$env_file" ]; then
+		local pw
+		pw=$(grep -E '^REDIS_PASSWORD=' "$env_file" | head -n1 | cut -d= -f2- | tr -d '"'"'"'')
+		if [ -n "$pw" ] && [ "$pw" != "null" ]; then
+			export REDISCLI_AUTH="$pw"
+		fi
+	fi
+}
+
+redis_cli() {
+	load_redis_auth
+	redis-cli "$@"
+}
+
+# Generic dotted version compare (alias of php_version_ge, kept for readability)
+version_ge() { php_version_ge "$1" "$2"; }

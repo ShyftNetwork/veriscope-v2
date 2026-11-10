@@ -234,68 +234,149 @@ create_admin() {
 # ============================================================================
 # REDIS
 # ============================================================================
+# Redis Open Source 8 from packages.redis.io. Redis 8 ships the probabilistic
+# (RedisBloom), JSON, search and time-series modules inside redis-server, so
+# the separate redis-stack-server package is no longer needed. Redis Stack is
+# end of life and has no fix for the May 2026 RESTORE/RedisBloom RCE CVEs
+# (CVE-2026-25243, CVE-2026-25589 and friends). Fixed from Redis 8.2.6 /
+# 8.4.3 / 8.6.3.
+#
+# The install also sets requirepass and writes the password into the
+# dashboard .env (REDIS_PASSWORD) and the TA node .env (REDIS_URI).
+
+REDIS_MIN_VERSION="${REDIS_MIN_VERSION:-8.2.6}"
+REDIS_CONF=/etc/redis/redis.conf
+
+# Write REDIS_PASSWORD / REDIS_URI into the application env files
+write_redis_password_to_envs() {
+    local pw="$1"
+    local laravel_env="$INSTALL_ROOT/veriscope_ta_dashboard/.env"
+    local node_env="$INSTALL_ROOT/veriscope_ta_node/.env"
+
+    if [ -f "$laravel_env" ]; then
+        if grep -q '^REDIS_PASSWORD=' "$laravel_env"; then
+            portable_sed "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=${pw}|" "$laravel_env"
+        else
+            echo "REDIS_PASSWORD=${pw}" >> "$laravel_env"
+        fi
+        echo_info "✓ REDIS_PASSWORD written to veriscope_ta_dashboard/.env"
+    fi
+    if [ -f "$node_env" ]; then
+        if grep -q '^REDIS_URI=' "$node_env"; then
+            # Keep host:port[/db], replace or insert the password part
+            portable_sed "s|^REDIS_URI=redis://\([^@]*@\)\{0,1\}|REDIS_URI=redis://:${pw}@|" "$node_env"
+        else
+            echo "REDIS_URI=redis://:${pw}@127.0.0.1:6379" >> "$node_env"
+        fi
+        echo_info "✓ REDIS_URI updated in veriscope_ta_node/.env"
+    fi
+}
 
 install_redis() {
-    echo_info "Installing Redis Stack Server (includes RedisBloom)..."
+    echo_info "Installing Redis Open Source 8 (bloom/JSON/search modules built in)..."
 
-    # Version lock to match docker-compose.yml
-    local REDIS_STACK_VERSION="7.2.0-v9"
-    local REDIS_STACK_PACKAGE="redis-stack-server=${REDIS_STACK_VERSION}"
+    local ubuntu_codename
+    ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "jammy")
 
-    # Add Redis Stack repository if not already added
+    # Repository (same key/repo as before; the package name changes)
     if [ ! -f /usr/share/keyrings/redis-archive-keyring.gpg ]; then
-        # Determine Ubuntu codename for Redis repository
-        local ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "jammy")
-        local redis_codename="$ubuntu_codename"
+        curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+        chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
+    fi
+    echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${ubuntu_codename} main" > /etc/apt/sources.list.d/redis.list
+    apt-get update
 
-        # Map unsupported Ubuntu versions to jammy (22.04 LTS)
-        # Redis Stack is only available up to Ubuntu 22.04 (jammy), not 24.04+
-        # Using jammy packages works fine on newer Ubuntu versions
-        case "$ubuntu_codename" in
-            questing|plucky|oracular|noble)
-                redis_codename="jammy"
-                echo_info "Ubuntu $ubuntu_codename detected, using Redis Stack packages from jammy (22.04 LTS)"
-                ;;
-        esac
-
-        curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
-        echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $redis_codename main" | sudo tee /etc/apt/sources.list.d/redis.list
-        apt-get update
+    # Migrate away from Redis Stack if it is installed: keep its dump so bloom
+    # filters and queues survive (Redis 8 loads 7.2 RDB files, module data included).
+    local old_dump=""
+    if dpkg -s redis-stack-server >/dev/null 2>&1; then
+        echo_warn "Redis Stack Server detected; migrating to Redis 8..."
+        if systemctl is-active --quiet redis-stack-server; then
+            load_redis_auth
+            redis-cli SAVE >/dev/null 2>&1 || true
+        fi
+        systemctl stop redis-stack-server 2>/dev/null || true
+        systemctl disable redis-stack-server 2>/dev/null || true
+        for f in /var/lib/redis-stack/dump.rdb /var/lib/redis/dump.rdb; do
+            if [ -f "$f" ]; then old_dump="$f"; break; fi
+        done
+        if [ -n "$old_dump" ]; then
+            cp -a "$old_dump" /root/redis-stack-dump-$(date +%Y%m%d-%H%M%S).rdb
+            echo_info "Backed up Redis Stack dump to /root/"
+        fi
+        apt-get remove -y redis-stack-server
     fi
 
-    # Install specific version of Redis Stack Server (includes RedisBloom, RedisJSON, RedisSearch, etc.)
-    echo_info "Installing Redis Stack Server ${REDIS_STACK_VERSION}..."
-    if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -y install ${REDIS_STACK_PACKAGE} 2>/dev/null; then
-        echo_warn "Specific version ${REDIS_STACK_VERSION} not available, installing latest compatible version"
-        DEBIAN_FRONTEND=noninteractive apt-get -qq -y install redis-stack-server
+    # Install Redis 8 (package is 'redis' on packages.redis.io; service is redis-server)
+    DEBIAN_FRONTEND=noninteractive apt-get -y install redis
+    local installed
+    installed=$(redis-server --version 2>/dev/null | sed -E 's/.*v=([0-9.]+).*/\1/')
+    if [ -z "$installed" ] || ! version_ge "$installed" "$REDIS_MIN_VERSION"; then
+        echo_error "Redis ${installed:-unknown} installed, but ${REDIS_MIN_VERSION} or newer is required (May 2026 RCE fixes)"
+        return 1
     fi
 
-    # Configure systemd supervision
-    if [ -f /etc/redis-stack.conf ]; then
-        cp /etc/redis-stack.conf /etc/redis-stack.conf.bak
-        sed -i 's/^supervised.*/supervised systemd/' /etc/redis-stack.conf
+    # Restore old data if we migrated and the new data dir is empty
+    if [ -n "$old_dump" ] && [ ! -s /var/lib/redis/dump.rdb ]; then
+        systemctl stop redis-server 2>/dev/null || true
+        install -o redis -g redis -m 0660 "$old_dump" /var/lib/redis/dump.rdb
+        echo_info "Restored previous Redis data into /var/lib/redis/dump.rdb"
     fi
 
-    systemctl enable redis-stack-server
-    systemctl restart redis-stack-server
+    # Harden config: localhost only, protected mode, systemd supervision, password
+    cp -n "$REDIS_CONF" "${REDIS_CONF}.orig" 2>/dev/null || true
+    portable_sed 's/^supervised .*/supervised systemd/' "$REDIS_CONF"
+    portable_sed 's/^#\{0,1\} *bind .*/bind 127.0.0.1 -::1/' "$REDIS_CONF"
+    portable_sed 's/^#\{0,1\} *protected-mode .*/protected-mode yes/' "$REDIS_CONF"
 
-    # Display installed version
-    local installed_version=$(redis-stack-server --version 2>/dev/null || echo "version unknown")
-    echo_info "Redis Stack Server installed and running: ${installed_version}"
-    echo_info "Included modules: RedisBloom, RedisJSON, RedisSearch, RedisProbabilistic"
+    local redis_pw
+    redis_pw=$(grep -E '^requirepass ' "$REDIS_CONF" | awk '{print $2}' | tr -d '"')
+    if [ -z "$redis_pw" ]; then
+        # Reuse an existing app password if the dashboard already has one
+        redis_pw=$(grep -E '^REDIS_PASSWORD=' "$INSTALL_ROOT/veriscope_ta_dashboard/.env" 2>/dev/null | cut -d= -f2- | tr -d '"')
+        [ "$redis_pw" = "null" ] && redis_pw=""
+        [ -z "$redis_pw" ] && redis_pw=$(generate_secret 24)
+        if grep -q '^#\{0,1\} *requirepass ' "$REDIS_CONF"; then
+            portable_sed "s|^#\{0,1\} *requirepass .*|requirepass ${redis_pw}|" "$REDIS_CONF"
+        else
+            echo "requirepass ${redis_pw}" >> "$REDIS_CONF"
+        fi
+        echo_info "✓ requirepass set in ${REDIS_CONF}"
+    fi
+    write_redis_password_to_envs "$redis_pw"
+    export REDISCLI_AUTH="$redis_pw"
+
+    systemctl enable redis-server
+    systemctl restart redis-server
+
+    if redis_cli ping 2>/dev/null | grep -q PONG; then
+        echo_info "✓ Redis ${installed} running with authentication"
+    else
+        echo_error "Redis did not respond to an authenticated PING"
+        return 1
+    fi
+    if redis_cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+        echo_info "✓ Bloom filter module (bf) available"
+    else
+        echo_warn "⚠ Bloom filter module not reported by MODULE LIST; check that the 'redis' package from packages.redis.io was installed"
+    fi
+
+    # The app services talk to Redis; restart them if they are already set up
+    for svc in ta ta-wss ta-schedule ta-node-1 horizon; do
+        systemctl is-active --quiet "$svc" 2>/dev/null && systemctl restart "$svc" || true
+    done
     return 0
 }
 
 install_redis_bloom() {
-    echo_info "Configuring RedisBloom support..."
+    echo_info "Configuring bloom filter support..."
 
-    # Verify Redis Stack is installed with RedisBloom
-    echo_info "Verifying RedisBloom module..."
-    if redis-cli MODULE LIST 2>/dev/null | grep -q "bf"; then
-        echo_info "✓ RedisBloom module is loaded and ready"
+    # Verify Redis 8 is installed with the bloom module built in
+    if redis_cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+        echo_info "✓ Bloom filter module is loaded and ready"
     else
-        echo_warn "RedisBloom module not detected"
-        echo_info "Installing Redis Stack Server..."
+        echo_warn "Bloom filter module not detected"
+        echo_info "Installing Redis 8..."
         install_redis
     fi
 
@@ -335,14 +416,7 @@ install_redis_bloom() {
 
     popd >/dev/null
 
-    echo_info "✓ RedisBloom configuration completed"
-    echo_info ""
-    echo_info "Redis Stack provides built-in modules:"
-    echo_info "  - RedisBloom (bloom/cuckoo filters)"
-    echo_info "  - RedisJSON (JSON document storage)"
-    echo_info "  - RedisSearch (full-text search)"
-    echo_info "  - RedisProbabilistic (HyperLogLog, t-digest, etc.)"
-    echo_info ""
+    echo_info "✓ Bloom filter configuration completed (Redis 8 built-in modules: bf, JSON, search, timeseries)"
     return 0
 }
 
@@ -351,7 +425,7 @@ install_redis_bloom() {
 # ============================================================================
 
 uninstall_redis() {
-    echo_warn "This will completely remove Redis Stack Server and all data"
+    echo_warn "This will completely remove Redis and all data"
     echo_warn "This action cannot be undone!"
     echo ""
 
@@ -365,18 +439,20 @@ uninstall_redis() {
         fi
     fi
 
-    echo_info "Stopping and disabling Redis Stack Server..."
-    systemctl stop redis-stack-server 2>/dev/null || true
-    systemctl disable redis-stack-server 2>/dev/null || true
+    echo_info "Stopping and disabling Redis..."
+    for svc in redis-server redis-stack-server; do
+        systemctl stop "$svc" 2>/dev/null || true
+        systemctl disable "$svc" 2>/dev/null || true
+    done
 
-    echo_info "Removing Redis Stack Server packages..."
-    apt-get remove --purge -y redis-stack-server 2>/dev/null || true
+    echo_info "Removing Redis packages..."
+    apt-get remove --purge -y redis redis-server redis-tools redis-stack-server 2>/dev/null || true
 
     echo_info "Removing data directories..."
     rm -rf /var/lib/redis /etc/redis /var/lib/redis-stack
 
     systemctl daemon-reload
 
-    echo_info "✓ Redis Stack Server uninstalled successfully"
+    echo_info "✓ Redis uninstalled successfully"
     return 0
 }

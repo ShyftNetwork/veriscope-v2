@@ -87,3 +87,65 @@ refresh_dependencies() {
 	echo_info "Dependencies refreshed successfully"
 	return 0
 }
+
+# ============================================================================
+# PHP SECURITY UPGRADE
+# ============================================================================
+# Upgrade the installed php8.4-* packages to the latest build published by the
+# ondrej/php PPA (or the distro repo on Ubuntu >= 25.04) and restart php-fpm
+# plus the long-running PHP services (horizon, ta-schedule).
+#
+# Added for the October 2026 "php2shell" advisory (CVE-2026-109618 and
+# CVE-2026-109619, pre-auth RCE in PHP core, fixed in 8.4.27). Safe to re-run
+# for any future PHP point release.
+#
+# Environment overrides:
+#   PHP_VERSION      PHP series to upgrade (default 8.4)
+#   PHP_MIN_VERSION  Fail if the host is still below this after upgrade (default 8.4.27)
+
+PHP_VERSION="${PHP_VERSION:-8.4}"
+PHP_MIN_VERSION="${PHP_MIN_VERSION:-8.4.27}"
+
+upgrade_php() {
+	echo_info "Upgrading PHP ${PHP_VERSION} packages (minimum required: ${PHP_MIN_VERSION})..."
+
+	local before
+	before=$(php${PHP_VERSION} -r 'echo PHP_VERSION;' 2>/dev/null || echo "not installed")
+	echo_info "PHP ${PHP_VERSION} before upgrade: ${before}"
+
+	if [ "$before" = "not installed" ]; then
+		echo_error "php${PHP_VERSION} is not installed. Run refresh_dependencies first."
+		return 1
+	fi
+
+	apt-get -y update
+
+	# Only upgrade packages that are already installed; never pull in new ones.
+	DEBIAN_FRONTEND=noninteractive apt-get -y -o Acquire::https::AllowRedirect=false \
+		--only-upgrade install "php${PHP_VERSION}-*"
+
+	local after
+	after=$(php${PHP_VERSION} -r 'echo PHP_VERSION;' 2>/dev/null || echo "unknown")
+
+	if ! php_version_ge "$after" "$PHP_MIN_VERSION"; then
+		echo_error "PHP is ${after}, still below ${PHP_MIN_VERSION}."
+		echo_error "Check that the ondrej/php PPA (or your distro) has published a newer build for this Ubuntu release."
+		return 1
+	fi
+
+	if [ "$before" = "$after" ]; then
+		echo_info "✓ PHP ${after} is already current, nothing changed"
+		return 0
+	fi
+
+	# Horizon and ta-schedule are long-running PHP CLI processes and must be
+	# restarted to pick up the new binary. ta / ta-wss / ta-node-1 are Node.
+	echo_info "Restarting php-fpm and PHP-based services..."
+	systemctl restart "php${PHP_VERSION}-fpm"
+	systemctl restart nginx
+	systemctl restart ta-schedule || true
+	systemctl restart horizon || true
+
+	echo_info "✓ PHP upgraded: ${before} -> ${after}"
+	return 0
+}

@@ -44,6 +44,7 @@ source "${MODULES_DIR}/services.sh"
 source "${MODULES_DIR}/systemd-ops.sh"
 source "${MODULES_DIR}/nginx.sh"
 source "${MODULES_DIR}/health.sh"
+source "${MODULES_DIR}/system-updates.sh"
 
 # ============================================================================
 # SCRIPT-SPECIFIC INITIALIZATION
@@ -135,8 +136,13 @@ CERTKEY=/etc/letsencrypt/live/$VERISCOPE_SERVICE_HOST/privkey.pem
 
 NETHERMIND_DEST=/opt/nm
 NETHERMIND_CFG=$NETHERMIND_DEST/config.cfg
-NETHERMIND_VERSION="1.25.4"
-NETHERMIND_TARBALL="https://github.com/NethermindEth/nethermind/releases/download/${NETHERMIND_VERSION}/nethermind-${NETHERMIND_VERSION}-20b10b35-linux-x64.zip"
+# 1.39.3 (Aug 2026) is flagged by Nethermind as a mandatory update for all node
+# operators. 2.x switches to the flat DB layout and is not yet validated for the
+# Shyft AuRa chain; stay on the 1.39 line. Existing 1.25 nodes keep their hash
+# state DB (no resync required); config keys are migrated by migrate_nethermind_config.
+NETHERMIND_VERSION="1.39.3"
+NETHERMIND_BUILD_HASH="28cbe2a0"
+NETHERMIND_TARBALL="https://github.com/NethermindEth/nethermind/releases/download/${NETHERMIND_VERSION}/nethermind-${NETHERMIND_VERSION}-${NETHERMIND_BUILD_HASH}-linux-x64.zip"
 NETHERMIND_RPC="http://localhost:8545"
 
 NGINX_CFG=/etc/nginx/sites-enabled/ta-dashboard.conf
@@ -213,10 +219,13 @@ menu() {
 	echo "  11) Install Horizon"
 	echo "  12) Install Passport environment"
 	echo "  13) Install address proofs"
-	echo "  14) Install Redis Bloom filter"
+	echo "  14) Configure bloom filter support (Redis 8 built-in)"
 	echo "  15) Refresh static nodes from ethstats"
 	echo "  16) Regenerate webhook secret"
 	echo "  17) Update chainspec from remote URL"
+	echo "  18) Upgrade PHP (security patches)"
+	echo "  19) Upgrade OS/kernel (security patches, reboots if needed)"
+	echo "  19p) Upgrade OS/kernel + install CVE-2026-98432 kernel from -proposed"
 	echo "  i) Full Install (all of the above)"
 	echo ""
 	echo "Service Management:"
@@ -309,6 +318,15 @@ menu() {
 			;;
 		17)
 			update_chainspec
+			;;
+		18)
+			upgrade_php
+			;;
+		19)
+			upgrade_system
+			;;
+		19p)
+			KERNEL_FROM_PROPOSED=yes upgrade_system
 			;;
 		i)
 			full_install

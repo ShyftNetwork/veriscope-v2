@@ -5,7 +5,7 @@ veriscope_service_hostname: "{{ inventory_hostname }}"
 service_user: "{{ ansible_facts['env']['LOGNAME'] }}"
 
 veriscope_nm_services: [ nethermind ]
-veriscope_web_prereq_services: [ nginx, redis-stack-server ]
+veriscope_web_prereq_services: [ nginx, redis-server ]
 veriscope_web_services: [ ta, ta-wss, ta-schedule, horizon, ta-node-1 ]
 
 # Location to install veriscope to. Default is /opt/veriscope which is the ONLY possible
@@ -44,7 +44,7 @@ ansible_ssh_private_key_file: ~/.ssh/{{ inventory_hostname }}.pem
 
 nm_root: /opt/nm
 nm_config_dest_path: "{{ nm_root }}/config.cfg"
-target_nethermind_version: 1.25.4
+target_nethermind_version: 1.39.3
 nethermind_rpc: http://localhost:8545
 network_facts:
   veriscope_testnet:

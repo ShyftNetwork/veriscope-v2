@@ -11,6 +11,20 @@
     php_version: '8.4'
 
   tasks:
+    # Redis 8 (install-redis.yaml) ships the bloom module built in. Loading a
+    # separately compiled RedisBloom on top of it fails, so skip the build.
+    - name: Check whether bloom module is already built in - Install Redis Bloom Filter
+      ansible.builtin.shell: redis-cli MODULE LIST | grep -q '"bf"'
+      environment:
+        REDISCLI_AUTH: "{{ lookup('pipe', 'grep -E ^REDIS_PASSWORD= /opt/veriscope/veriscope_ta_dashboard/.env 2>/dev/null | cut -d= -f2- || true') }}"
+      register: bf_builtin
+      changed_when: false
+      failed_when: false
+
+    - name: Skip RedisBloom build when module is built in - Install Redis Bloom Filter
+      ansible.builtin.meta: end_host
+      when: bf_builtin.rc == 0
+
     - name: Check if Redis server is installed - Install Redis Bloom Filter
       stat:
         path: /etc/redis/redis.conf
