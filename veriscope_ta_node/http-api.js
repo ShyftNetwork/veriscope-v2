@@ -4,14 +4,13 @@ const createError = require('http-errors');
 const bodyParser = require('body-parser');
 const winston = require('winston');
 
-const ethers = require("ethers");
-const Web3 = require('web3');
+const { ethers, normalizePrivateKey, makeProvider } = require('./lib/eth');
 const dotenv = require('dotenv');
 
 dotenv.config();
 
 const services = require('./services');
-const EthereumEvents = require('@0xhamachi/ethereum-events');
+const EthereumEvents = require('./lib/ethereum-events');
 const fs = require('fs');
 var _ = require('underscore');
 const Keyv = require('keyv');
@@ -21,7 +20,7 @@ const keyv = new Keyv(process.env.REDIS_URI);
 keyv.on('error', err => {
   logger.error('Keyv Redis connection error:', err);
 });
-const jwt = require('express-jwt');
+const { expressjwt: jwt } = require('express-jwt');
 const utility = require('./utility');
 const session = require('express-session');
 
@@ -65,14 +64,10 @@ const testNetHttpUrl = process.env.HTTP;
 const httpPort = process.env.HTTP_API_PORT;
 const webhookClientSecret = process.env.WEBHOOK_CLIENT_SECRET;
 
-let provider = new ethers.providers.JsonRpcProvider(process.env.HTTP);
-let customWsProvider = new ethers.providers.WebSocketProvider(process.env.WS);
+let provider = makeProvider(process.env.HTTP);
 
-
-let trustAnchorWallet = new ethers.Wallet(((process.env.TRUST_ANCHOR_PK).split(','))[0], provider);
+let trustAnchorWallet = new ethers.Wallet(normalizePrivateKey(((process.env.TRUST_ANCHOR_PK).split(','))[0]), provider);
 let trustAnchorAccount = (((process.env.TRUST_ANCHOR_ACCOUNT)).split(','))[0];
-
-let web3 = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
 
 function attachedContract(addr, fn) {
   artifact = require(process.env.CONTRACTS + fn);
@@ -181,12 +176,12 @@ const options = {
   pollInterval: 1000, // period between polls in milliseconds (default: 13000)
   confirmations: 1, // n° of confirmation blocks (default: 12)
   chunkSize: 10000, // n° of blocks to fetch at a time (default: 10000)
-  concurrency: 10, // maximum n° of concurrent web3 requests (default: 10)
+  concurrency: 10, // maximum n° of concurrent RPC requests (default: 10)
   backoff: 1000 // retry backoff in milliseconds (default: 1000)
 };
 
 
-ethereumEvents = new EthereumEvents(web3, contracts, options);
+ethereumEvents = new EthereumEvents(provider, contracts, options);
 
 
 async function startSync() {
@@ -738,9 +733,9 @@ keyv.on('error', (err) => {
 app.listen(httpPort, async () => {
   await keyv.clear();
   _.each((process.env.TRUST_ANCHOR_PK).split(","), async  function(pk)  {
-    let signer = new ethers.Wallet(pk, provider);
+    let signer = new ethers.Wallet(normalizePrivateKey(pk), provider);
     let addr   = await signer.getAddress();
-    nonceCount = await signer.getTransactionCount();
+    let nonceCount = await provider.getTransactionCount(addr);
     await keyv.set(`nonceCount_${addr}`, nonceCount);
    });
   logger.info('listening on ' + httpPort);
