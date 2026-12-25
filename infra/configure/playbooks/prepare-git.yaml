@@ -40,6 +40,7 @@
     - name: Set repo url
       ansible.builtin.set_fact:
         repo_url: https://{{ github_username }}:{{ github_token }}@github.com/{{ repo_org }}/{{ repo_name }}.git
+      no_log: true # contains the GitHub token
       when: use_internal_repo is defined and use_internal_repo is true
 
     - name: Set repo url
@@ -49,7 +50,7 @@
 
     - name: Print repo details
       ansible.builtin.debug:
-        msg: "{{ repo_url }}"
+        msg: "{{ repo_url | regex_replace('//[^/]*@', '//') }}"
 
     - name: Ensure python requirements are installed - prepare git
       ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml
@@ -95,10 +96,12 @@
         GIT_TERMINAL_PROMPT: "0"
       when: operation in ['install', 'update']
       register: github_clone_result
-    
-    - name: Print gihub clone result
+      # The address may contain a token
+      no_log: "{{ repo_url is search('//[^/]*@') }}"
+
+    - name: Print github clone result
       ansible.builtin.debug:
-        var: github_clone_result
+        msg: "Changed: {{ github_clone_result.changed }}, now at {{ github_clone_result.after | default('unknown') }}"
 
     - name: Change ownership of install root
       ansible.builtin.file:
