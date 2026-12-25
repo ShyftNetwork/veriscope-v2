@@ -52,7 +52,10 @@ nethermind_rpc: http://localhost:8545
 nethermind_is_local: "{{ inventory_hostname in groups['web'] | default([]) and
   nm_host | default('') in ['localhost', '127.0.0.1', inventory_hostname, ansible_host | default(''), private_ip | default('')] }}"
 nethermind_rpc_host: "{{ '127.0.0.1' if nethermind_is_local | bool else '0.0.0.0' }}"
-nethermind_rpc_clients: "{{ groups['web'] | default([]) | map('extract', hostvars) | selectattr('private_ip', 'defined') | map(attribute='private_ip') | list }}"
+# find-dashboard-addresses.yaml sets nethermind_client_ip. private_ip in the inventory is optional
+# and added to it, for example when the servers reach each other through NAT.
+nethermind_rpc_clients: "{{ (groups['web'] | default([]) | map('extract', hostvars) | selectattr('nethermind_client_ip', 'defined') | map(attribute='nethermind_client_ip') | list
+  + groups['web'] | default([]) | map('extract', hostvars) | selectattr('private_ip', 'defined') | map(attribute='private_ip') | list) | unique }}"
 network_facts:
   veriscope_testnet:
     ethstats_get_enodes: "wss://fedstats.veriscope.network/primus/?_primuscb=1627594389337-0"

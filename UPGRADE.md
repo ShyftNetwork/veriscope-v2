@@ -330,8 +330,10 @@ systemctl restart ta-wss
 
 **Nethermind (port 8545).** New Ansible installs and `upgrade-nethermind.yaml` do this for you:
 on one server it listens on `127.0.0.1`, and on a separate server a firewall rule lets in only
-the `private_ip` of each host in the `web` group. Every `web` host needs a correct `private_ip`
-in your inventory; without one, the playbook stops.
+your dashboard servers. The playbook asks each host in the `web` group which address it uses to
+reach Nethermind. If they reach each other through NAT, also set `private_ip` for the `web` host
+to the address Nethermind sees. The addresses are in `/etc/nethermind-rpc.nft` on the Nethermind
+server; after a change there, run `systemctl restart nethermind`.
 
 To do it yourself, in the `JsonRpc` section of its configuration
 (`/opt/nm/config.cfg` on bare metal):
@@ -341,7 +343,21 @@ To do it yourself, in the `JsonRpc` section of its configuration
 - If it runs on its own server, leave `Host` alone and make sure the firewall
   allows port 8545 only from the dashboard server.
 
-Then restart it with `systemctl restart nethermind`.
+Then restart it with `systemctl restart nethermind`. Also run `systemctl enable nethermind`:
+earlier versions never did, so it did not start after a reboot.
+
+**Redis signing key.** On December 16, 2026 Redis
+[revoked the key](https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/apt/#signing-key-change)
+that signed its Ubuntu packages, because it was stolen. Until a server has the new key,
+`apt update` fails there. Docker installs are not affected. On every bare metal or Ansible server:
+
+```bash
+sudo /opt/veriscope/scripts/update-redis-key.sh
+sudo apt-get update
+```
+
+It removes the old key and installs the new one. The setup scripts and the playbooks that
+install packages do the same. Redis found no changed packages, so you do not have to reinstall it.
 
 ### 5. Change the secrets
 

@@ -7,6 +7,9 @@ VERISCOPE_TARGET="${VERISCOPE_TARGET:=unset}"
 # INSTALL_ROOT="${VERISCOPE_INSTALL_ROOT:=/opt/veriscope}"
 INSTALL_ROOT="/opt/veriscope"
 
+echo_info() { echo "[INFO] $*"; }
+echo_warn() { echo "[WARN] $*"; }
+
 # Check script is run with sudo
 if [[ $EUID -ne 0 ]]; then
 	echo "This script must be run with sudo or as root"
@@ -204,16 +207,18 @@ function create_postgres_trustanchor_db {
 
 # ppa:ondrej/nginx was removed from Launchpad. A server that still lists it gets an error
 # from every apt update, so set the entry aside (apt ignores *.disabled).
-disable_dead_nginx_source() {
+fix_apt_sources() {
 	local file
 	for file in $(grep -ls 'ondrej/nginx' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null); do
 		echo_info "Disabling the removed nginx source $file"
 		mv "$file" "$file.disabled"
 	done
+	# Redis revoked its old signing key in December 2026
+	bash "$INSTALL_ROOT/scripts/update-redis-key.sh"
 }
 
 function refresh_dependencies() {
-  disable_dead_nginx_source
+  fix_apt_sources
   apt-get -y  update
   apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
 
@@ -361,6 +366,7 @@ function install_or_update_nethermind() {
          chown -R $SERVICE_USER:$SERVICE_USER /opt/nm/
         fi
 
+        systemctl enable nethermind
         systemctl restart nethermind
 }
 

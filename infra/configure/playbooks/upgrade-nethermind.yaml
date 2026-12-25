@@ -1,4 +1,7 @@
 ---
+- name: Find the addresses of the dashboard servers
+  ansible.builtin.import_playbook: find-dashboard-addresses.yaml
+
 - name: Upgrade nethermind
   hosts: nethermind
   gather_facts: true
@@ -14,8 +17,10 @@
 
     - name: Check that the dashboard servers are known
       ansible.builtin.assert:
-        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and nethermind_rpc_clients | length == groups['web'] | length)
-        fail_msg: Set private_ip for each host in the web group. The firewall lets only those addresses use Nethermind's RPC port.
+        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and dashboards_without_address | length == 0)
+        fail_msg: No address known for {{ dashboards_without_address | join(', ') }}. Do not use --limit, or set private_ip for these hosts in the inventory.
+      vars:
+        dashboards_without_address: "{{ groups['web'] | default([]) | map('extract', hostvars) | rejectattr('private_ip', 'defined') | rejectattr('nethermind_client_ip', 'defined') | map(attribute='inventory_hostname') | list }}"
 
     - name: Check inputs - Upgrade Nethermind
       ansible.builtin.assert:

@@ -133,6 +133,7 @@ install_or_update_nethermind() {
         chown -R $SERVICE_USER:$SERVICE_USER /opt/nm/
     fi
 
+    systemctl enable nethermind
     systemctl restart nethermind
     echo_info "Nethermind installed and running"
     return 0
