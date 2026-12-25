@@ -38,7 +38,12 @@ class OnboardController extends Controller
 
     public function passwordSet(Request $request, $token)
     {
-      $user = User::where('remember_token', $token)->firstOrFail();
+      // Never look up on an empty token (would match NULL remember_token rows).
+      abort_if(! is_string($token) || trim($token) === '', 404);
+
+      $user = User::whereNotNull('remember_token')
+        ->where('remember_token', $token)
+        ->firstOrFail();
 
       return response()->view('.auth.passwords.set', compact('user', 'token'));
     }
@@ -54,15 +59,19 @@ class OnboardController extends Controller
     public function passwordAssign(UserCreatePasswordRequest $request)
     {
       $input = $request->all();
+      $token = $input['token'] ?? null;
+
+      // Defense in depth (the form request already authorizes this, but never
+      // run the lookup with an empty token / NULL remember_token).
+      abort_if(! is_string($token) || trim($token) === '', 403);
 
       $password = bcrypt($input['password']);
 
-      $user = User::where(
-        [
-          ['remember_token', $input['token']],
-          ['email', $input['email']]
-        ]
-      )->firstOrFail();
+      // Single-use token: match a non-null remember_token, then clear it below.
+      $user = User::whereNotNull('remember_token')
+        ->where('remember_token', $token)
+        ->where('email', $input['email'])
+        ->firstOrFail();
 
       $user->update(['password' => $password, 'remember_token' => null, 'marketing_subscribe' => empty($input['marketing_subscribe']) ? 0 : 1, 'legal_agree' => 1]);
 

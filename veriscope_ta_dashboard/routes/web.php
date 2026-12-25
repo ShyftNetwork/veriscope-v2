@@ -38,11 +38,15 @@ Route::get('errors/503', function () { return view('errors/503'); });
 // TODO: should be a post and logout button should be a form submit.
 Route::get('logout', '\App\Http\Controllers\Auth\LoginController@logout');
 
-// Two factor authentication routes
-Route::get('/2fa','PasswordSecurityController@show2faForm');
-Route::post('/generate2faSecret','PasswordSecurityController@generate2faSecret')->name('generate2faSecret');
-Route::post('/2fa','PasswordSecurityController@enable2fa')->name('enable2fa');
-Route::post('/disable2fa','PasswordSecurityController@disable2fa')->name('disable2fa');
+// Two factor authentication routes (must be authenticated to manage 2FA)
+Route::group(['middleware' => ['auth']], function() {
+    Route::get('/2fa','PasswordSecurityController@show2faForm');
+    Route::post('/generate2faSecret','PasswordSecurityController@generate2faSecret')->name('generate2faSecret');
+    Route::post('/2fa','PasswordSecurityController@enable2fa')->name('enable2fa');
+    // Disabling 2FA must itself be behind the 2FA gate: a session that has not
+    // passed the current OTP cannot switch 2FA off (password alone is not enough).
+    Route::post('/disable2fa','PasswordSecurityController@disable2fa')->name('disable2fa')->middleware('2fa');
+});
 Route::post('/2faVerify', function () {
     return redirect(URL()->previous());
 })->name('2faVerify')->middleware('2fa');

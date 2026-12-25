@@ -14,13 +14,24 @@ class UserCreatePasswordRequest extends FormRequest
      */
     public function authorize()
     {
-        // only allow users where email matches token
-        return User::where(
-            [
-              ['remember_token', $this->get('token')],
-              ['email', $this->get('email')]
-            ]
-          )->count();
+        $token = $this->input('token');
+        $email = $this->input('email');
+
+        // A missing/empty token must never authorize anything: in the query
+        // builder `where('remember_token', null)` compiles to `IS NULL`, which
+        // would match every account whose remember_token has not been set
+        // (i.e. essentially every account). Require a non-empty token/email and
+        // explicitly exclude NULL remember_token rows.
+        if (! is_string($token) || trim($token) === ''
+            || ! is_string($email) || trim($email) === '') {
+            return false;
+        }
+
+        // only allow users where a non-null remember_token matches the email
+        return User::whereNotNull('remember_token')
+            ->where('remember_token', $token)
+            ->where('email', $email)
+            ->exists();
     }
 
     /**
