@@ -229,6 +229,7 @@ generate_redis_credentials() {
         redis_pw=$(grep "^REDIS_PASSWORD=" "$laravel_env" | cut -d'=' -f2- | tr -d '"' | tr -d "'")
         [ "$redis_pw" = "null" ] && redis_pw=""
     fi
+    redis_pw="${redis_pw:-${REDIS_PASSWORD:-}}"
     if [ -z "$redis_pw" ]; then
         echo_info "Generating Redis password..."
         redis_pw=$(generate_secret 32) || return 1

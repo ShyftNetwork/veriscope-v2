@@ -42,21 +42,36 @@ Copy these somewhere **offline**. They contain secrets.
 - `veriscope_ta_node/.env`, which holds your live trust anchor key. **Losing it
   means losing your trust anchor account.**
 - `veriscope_ta_dashboard/.env`
-- The dashboard's `storage/app` folder
+- The dashboard's `storage` folder, which holds its encryption and login keys
 - The database
 
 Docker, from the repository folder:
 
 ```bash
+mkdir ../veriscope-backup
+git rev-parse HEAD > ../veriscope-backup/commit
+cp .env ../veriscope-backup/root.env
+cp veriscope_ta_dashboard/.env ../veriscope-backup/dashboard.env
+cp veriscope_ta_node/.env ../veriscope-backup/node.env
 ./docker-scripts/modules/backup-restore.sh backup-db
-docker compose cp app:/var/www/html/storage/app ./storage-app-backup
+docker compose cp app:/var/www/html/storage ../veriscope-backup/storage
+docker compose exec redis redis-cli SAVE
+docker compose cp redis:/data ../veriscope-backup/redis
+
+# Keep the old images: the old version can no longer be built from its source
+docker tag $(docker inspect -f '{{.Image}}' veriscope-app) veriscope-old-app
+docker tag $(docker inspect -f '{{.Image}}' veriscope-ta-node) veriscope-old-ta-node
 ```
+
+Run these before `git pull`. The database backup is saved in `docker-scripts/backups/`.
 
 Bare metal and Ansible:
 
 ```bash
 sudo -u postgres pg_dump trustanchor | gzip > trustanchor-before-upgrade.sql.gz
 ```
+
+Also copy the dashboard's `storage` folder and both `.env` files.
 
 If your database is on another server, such as RDS, take a snapshot there instead.
 
@@ -104,7 +119,8 @@ sudo -u $RUN_AS php artisan optimize:clear
 systemctl restart php8.4-fpm ta ta-wss ta-schedule horizon ta-node-1
 ```
 
-If `git pull` complains about `composer.lock` or `package-lock.json`, move the
+If `git pull` complains about `composer.lock`, `package-lock.json` or
+`static-nodes.json`, move the
 files it names out of the way and pull again. Do not use `git stash` or
 `git reset --hard`: they also undo your changes to the tracked `.env` files.
 
@@ -115,16 +131,25 @@ so it could be guessed. On the machine you run Ansible from, delete the saved
 value first, or it will be reused:
 
 ```bash
-cd infra-v2/configure        # or infra/configure
-rm playbooks/credentials/webhook-client-secret/<host>
+cd <the main folder of this repository>
+rm infra-v2/configure/playbooks/credentials/webhook-client-secret/<host>
 ```
 
-Set `veriscope_version` in `vars/upgrade-veriscope-vars.yaml` to this release.
-Then run:
+Set `veriscope_version` in `infra-v2/configure/vars/upgrade-veriscope-vars.yaml` to
+this release. Then run this from the main folder of the repository. Started from
+another folder, it stops the services and then fails:
 
 ```bash
-ansible-playbook -i inventory/<nodes>.yaml -e @vars/upgrade-veriscope-vars.yaml playbooks/upgrade-veriscope.yaml
+ansible-playbook -i infra-v2/configure/inventory/<nodes>.yaml \
+  -e @infra-v2/configure/vars/upgrade-veriscope-vars.yaml \
+  -e repo_url=https://github.com/ShyftNetwork/veriscope-v2.git \
+  infra-v2/configure/playbooks/upgrade-veriscope.yaml
 ```
+
+If you use `infra` and not `infra-v2`, change it in all of these paths.
+
+Do not leave out `repo_url`. Without it the playbook downloads the older
+`ShyftNetwork/veriscope` repository, which has none of these fixes.
 
 ### 3. Remove the stored private keys
 
@@ -248,10 +273,13 @@ your node was attacked, save a copy offline as evidence first. Then clear:
 - `veriscope_ta_dashboard/storage/logs/`
 - `veriscope_ta_node/logs/`
 - systemd logs on bare metal, or container logs in Docker
+- saved output of earlier Ansible runs, including CI job logs: every install and
+  upgrade printed the trust anchor private keys
 - any log service that you forward these to
 
-Docker images built from older versions contain your trust anchor key. Remove the
-old ones with `docker image prune`, and delete any copies you pushed to a registry.
+Docker images built from older versions contain your trust anchor key. Once you no
+longer need to go back, run `docker rmi veriscope-old-app veriscope-old-ta-node` and
+`docker image prune`, and delete any copies you pushed to a registry.
 
 Database backups made before step 3 still contain the stored keys. In Docker these
 are the files in `docker-scripts/backups/`, `backups/postgres12-migration-*.sql`, and
@@ -307,7 +335,34 @@ its balance. If it does, the dashboard and the TA node are talking to each other
 
 ### Going back
 
-Restore the code, the database and both `.env` files from step 1 together. This has
-not been tested. The old
-version cannot store new trust anchor accounts without the removed columns, and it
-still has the security problems, so do not leave it reachable from the internet.
+The old version still has the security problems, so do not leave it reachable from
+the internet.
+
+**Docker.** This needs the backup and the old images from step 1, and the old
+PostgreSQL 12 volume that step 6 removes. Anything saved in the database after the
+upgrade is lost. Replace `<project>` with the prefix shown by `docker volume ls`,
+usually `veriscope`. Check that `../veriscope-backup` is complete first: this
+deletes the current dashboard, Redis and PostgreSQL 17 volumes.
+
+```bash
+docker compose down
+git checkout $(cat ../veriscope-backup/commit)
+cp ../veriscope-backup/root.env .env
+cp ../veriscope-backup/dashboard.env veriscope_ta_dashboard/.env
+cp ../veriscope-backup/node.env veriscope_ta_node/.env
+docker tag veriscope-old-app <project>-app
+docker tag veriscope-old-ta-node <project>-ta-node
+
+docker volume rm <project>_app_data <project>_redis_data <project>_postgres17_data
+docker compose create
+docker compose cp ../veriscope-backup/storage/. app:/var/www/html/storage
+docker compose cp ../veriscope-backup/redis/. redis:/data
+docker compose up -d
+docker compose exec app chown -R serviceuser:1000 storage
+```
+
+Redis has to be restored because the old version cannot read data written by Redis 8.
+The chain data needs nothing: the old Nethermind can read it.
+
+**Bare metal and Ansible.** Restore the code, the database, `storage` and both `.env`
+files from step 1 together. This has not been tested.

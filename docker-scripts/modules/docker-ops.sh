@@ -43,10 +43,12 @@ build_images() {
 upgrade_services() {
     local container volume image legacy tables
 
-    # Redis needs a password since Redis 8, and docker-compose.yml does not load without one
+    # Redis needs a password since Redis 8, and docker-compose.yml does not load without
+    # one. It is saved once the old dashboard has stopped: replacing its mounted .env
+    # earlier would break it while the images build.
     if [ -z "$(get_env_var REDIS_PASSWORD "" true)" ]; then
-        generate_redis_credentials || return 1
-        load_env_file ".env" || return 1
+        REDIS_PASSWORD=$(generate_secret 32) || return 1
+        export REDIS_PASSWORD
     fi
 
     # It may be stopped: a failed upgrade can be run again
@@ -65,6 +67,7 @@ upgrade_services() {
 
     echo_info "Replacing the dashboard code..."
     docker compose -f "$COMPOSE_FILE" stop nginx app ta-node || return 1
+    generate_redis_credentials || return 1
 
     # Older installs keep their data in a PostgreSQL 12 volume
     legacy="$(get_project_name)_postgres_data"
