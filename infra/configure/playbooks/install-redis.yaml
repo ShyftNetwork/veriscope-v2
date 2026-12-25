@@ -21,6 +21,9 @@
     veriscope_root: /opt/veriscope
   tasks:
 
+    - name: Disable the removed nginx apt source
+      ansible.builtin.import_tasks: ../tasks/disable-dead-nginx-source.yaml
+
     - name: Add Redis GPG key - Install Redis
       ansible.builtin.shell:
         cmd: curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg && chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg

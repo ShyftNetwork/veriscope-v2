@@ -153,6 +153,7 @@ upgrade_system() {
 	kernel_before=$(uname -r)
 	echo_info "Upgrading system packages (running kernel: ${kernel_before})..."
 
+	disable_dead_nginx_source
 	apt-get -y update
 	DEBIAN_FRONTEND=noninteractive apt-get -y \
 		-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \

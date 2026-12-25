@@ -10,6 +10,9 @@
         success_msg: Required inputs provided. Proceeding to install/update addressproofs module.
         fail_msg: Required inputs not provided. Please provide required values and try again.
 
+    - name: Disable the removed nginx apt source
+      ansible.builtin.import_tasks: ../tasks/disable-dead-nginx-source.yaml
+
     - name: Install prerequisite packages - addressproofs
       ansible.builtin.apt:
         state: present

@@ -12,6 +12,7 @@ source "${SCRIPT_DIR}/helpers.sh"
 
 refresh_dependencies() {
 	echo_info "Updating system dependencies..."
+	disable_dead_nginx_source
 	apt-get -y update
 	apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
 
@@ -23,9 +24,8 @@ refresh_dependencies() {
 	# Only add PPAs for Ubuntu versions known to be supported (< 25.04)
 	# Newer Ubuntu versions ship with PHP 8.4 in default repos
 	if [ "$(echo "$ubuntu_version < 25.00" | bc 2>/dev/null || echo 0)" -eq 1 ]; then
-		echo_info "Adding ondrej/php and ondrej/nginx PPAs..."
+		echo_info "Adding the ondrej/php PPA..."
 		add-apt-repository -y ppa:ondrej/php || echo_warn "Failed to add ondrej/php PPA"
-		add-apt-repository -y ppa:ondrej/nginx || echo_warn "Failed to add ondrej/nginx PPA"
 	else
 		echo_info "Skipping PPAs (Ubuntu $ubuntu_version has PHP 8.4 in default repos)"
 	fi
@@ -118,6 +118,7 @@ upgrade_php() {
 		return 1
 	fi
 
+	disable_dead_nginx_source
 	apt-get -y update
 
 	# Only upgrade packages that are already installed; never pull in new ones.

@@ -202,7 +202,18 @@ function create_postgres_trustanchor_db {
 	fi
 }
 
+# ppa:ondrej/nginx was removed from Launchpad. A server that still lists it gets an error
+# from every apt update, so set the entry aside (apt ignores *.disabled).
+disable_dead_nginx_source() {
+	local file
+	for file in $(grep -ls 'ondrej/nginx' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null); do
+		echo_info "Disabling the removed nginx source $file"
+		mv "$file" "$file.disabled"
+	done
+}
+
 function refresh_dependencies() {
+  disable_dead_nginx_source
   apt-get -y  update
   apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
 
@@ -214,9 +225,8 @@ function refresh_dependencies() {
 	# Only add PPAs for Ubuntu versions known to be supported (< 25.04)
 	# Newer Ubuntu versions ship with PHP 8.4 in default repos
 	if [ "$(echo "$ubuntu_version < 25.00" | bc 2>/dev/null || echo 0)" -eq 1 ]; then
-		echo_info "Adding ondrej/php and ondrej/nginx PPAs..."
+		echo_info "Adding the ondrej/php PPA..."
 		add-apt-repository -y ppa:ondrej/php || echo_warn "Failed to add ondrej/php PPA"
-		add-apt-repository -y ppa:ondrej/nginx || echo_warn "Failed to add ondrej/nginx PPA"
 	else
 		echo_info "Skipping PPAs (Ubuntu $ubuntu_version has PHP 8.4 in default repos)"
 	fi

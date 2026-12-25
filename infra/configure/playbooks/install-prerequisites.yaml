@@ -4,15 +4,12 @@
   gather_facts: false
   become: true
   pre_tasks:
+    - name: Disable the removed nginx apt source
+      ansible.builtin.import_tasks: ../tasks/disable-dead-nginx-source.yaml
+
     - name: Add PHP apt repository
       ansible.builtin.apt_repository:
         repo: ppa:ondrej/php
-        state: present
-        update_cache: false
-    
-    - name: Add NGinx apt repository
-      ansible.builtin.apt_repository:
-        repo: ppa:ondrej/nginx
         state: present
         update_cache: false
     
@@ -71,18 +68,11 @@
       with_items:
         - wscat
 
-    - name: Update pip3
-      ansible.builtin.pip:
-        name: pip
-        executable: pip3
-        state: latest
-    
     - name: Install required python packages
-      ansible.builtin.pip:
-        name: 
-         - boto3>1.24.0,<1.25.0
-         - requests
-        executable: pip3
+      ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml
+      vars:
+        pip_packages:
+          - requests
 
   roles:
     - role: geerlingguy.composer

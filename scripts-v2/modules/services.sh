@@ -290,6 +290,7 @@ install_redis() {
         chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
     fi
     echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${ubuntu_codename} main" > /etc/apt/sources.list.d/redis.list
+    disable_dead_nginx_source
     apt-get update
 
     # Migrate away from Redis Stack if it is installed: keep its dump so bloom

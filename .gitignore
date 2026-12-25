@@ -9,7 +9,8 @@
 **/veriscope.tar.gz
 **/veriscope-nodes.yaml
 infra/configure/playbooks/credentials/*
-infra-v2/configure/playbooks/credentials/*
+# Renamed to infra/. Old checkouts may still have credentials here
+infra-v2/
 **/*.tfplan
 infra/terraform/instances/.ssh/*
 infra/lambdas/**/output.json

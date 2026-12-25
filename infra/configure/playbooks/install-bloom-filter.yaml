@@ -1,5 +1,17 @@
 ---
-- name: Install Redis Bloom Filter
+# ============================================================================
+# DEPRECATED: This playbook is no longer needed
+# ============================================================================
+# Redis Stack Server (installed via install-redis.yaml) includes RedisBloom
+# and other modules (RedisJSON, RedisSearch, RedisProbabilistic) by default.
+#
+# Use install-redis.yaml instead, which installs Redis Stack Server 7.2.0-v9
+# with built-in RedisBloom support.
+#
+# This file is kept for reference only.
+# ============================================================================
+
+- name: Install Redis Bloom Filter (DEPRECATED - Use install-redis.yaml)
   hosts: web
   become: true
   gather_facts: true

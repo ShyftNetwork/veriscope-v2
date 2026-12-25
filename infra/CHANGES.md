@@ -1,5 +1,8 @@
 # Infrastructure v2 Changes
 
+> **December 2026:** there is one folder again. `infra-v2/` was renamed to `infra/` and
+> the original `infra/` was removed. The text below compares those two older folders.
+
 This document outlines the key improvements and updates in `infra-v2/` compared to the original `infra/` directory.
 
 ## Summary
