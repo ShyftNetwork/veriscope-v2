@@ -66,7 +66,8 @@ docker compose up -d
 
 Dashboard code is kept in the `app_data` volume, so rebuilding does not replace it.
 To upgrade an existing install, run `./docker-scripts/setup-docker.sh upgrade` and
-follow the [upgrade manual](../UPGRADE.md).
+follow the [upgrade manual](../UPGRADE.md). To move an install to a new server, use
+`prepare-import`, `chain-status` and `import`, which the manual also explains.
 
 **Switching networks:**
 ```bash

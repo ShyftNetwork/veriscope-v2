@@ -11,6 +11,83 @@ columns `private_key` and `private_key_encrypt` are removed from
 `trust_anchors`, `trust_anchor_users` and `crypto_wallet_addresses`. The tables
 and all other data stay.
 
+There are two ways to do it:
+
+| | [Move to a new server](#move-to-a-new-server) | Upgrade in place (steps 1 to 7) |
+|---|---|---|
+| Best for | Most installs, and any server that may have been attacked | A small Docker install on a server you trust |
+| Old server | Not changed, so you can go back | Changed. Going back needs your backup |
+| Outage | A few minutes, once the new server has synced | While images build or packages install |
+| Result | Docker | The same kind of install as before |
+
+**Ubuntu 20.04:** the PHP version this release needs is no longer available for it.
+Move to a new server.
+
+## Move to a new server
+
+This copies the database, all keys, settings, uploaded files, Redis data and HTTPS
+certificates from a Docker, bare metal or Ansible install into a new Docker install.
+Users keep their passwords and 2FA, and API tokens keep working.
+
+**Never run the old and the new signing node at the same time.** They hold the same key.
+
+1. **Prepare the new server.** Use Ubuntu 24.04 with Docker, `git` and `jq`, about 50 GB
+   of free disk, and ports 80, 443 and 30303 open. The old server keeps running.
+
+   ```bash
+   git clone https://github.com/ShyftNetwork/veriscope-v2.git && cd veriscope-v2
+   ./docker-scripts/setup-docker.sh prepare-import <network> <host name>
+   ```
+
+   The network is `veriscope_testnet`, `fed_testnet` or `fed_mainnet`. The host name is
+   the one your node uses now. Do not change the DNS yet.
+
+2. **Wait until the chain is synced.** This can take a long time. Check it with:
+
+   ```bash
+   ./docker-scripts/setup-docker.sh chain-status
+   ```
+
+3. **Export on the old server.** Copy `scripts/migrate-export.sh` from the new server to
+   the old one. It is a single file and needs none of the new code.
+
+   ```bash
+   sudo ./migrate-export.sh export --dir /opt/veriscope --out /root
+   ```
+
+   `--dir` is the folder Veriscope is installed in. The script asks for a passphrase and
+   writes one encrypted file. **It stops the dashboard and the signing node and leaves them
+   stopped**, so the outage starts here. If it fails, it starts them again.
+
+4. **Import on the new server.** Copy the file over, then:
+
+   ```bash
+   ./docker-scripts/setup-docker.sh import veriscope-export-<date>.enc
+   ```
+
+   It compares the row count of every table with the old server, updates the database,
+   removes stored copies of private keys, sets a new webhook secret, and checks the
+   signing node and the login page. If it fails, fix the problem and run it again.
+   If it lists keys as `KEEP`, see [step 3](#3-remove-the-stored-private-keys).
+
+5. **Switch.** Log in on the new server and check your trust anchor account. To open it
+   before the DNS changes, add its address and your host name to the `hosts` file of your
+   computer. Then point the DNS to the new server and run
+   `./docker-scripts/setup-docker.sh obtain-ssl`, so the certificate renews there.
+
+6. **Clean up.** Delete the export file from both servers: it contains your private key.
+   Do [step 5](#5-change-the-secrets) except the webhook secret. Keep the old server switched
+   off until you are sure, then delete it.
+
+**To go back**, stop the new server with `docker compose stop`, then run
+`sudo ./migrate-export.sh resume --dir /opt/veriscope` on the old one and point the DNS
+back. Anything saved on the new server in the meantime is not copied back.
+
+The export does not include log files, which can contain private keys, or the chain data,
+which the new server syncs itself.
+
+## Upgrade in place
+
 Work through the steps in order:
 
 1. [Back up](#1-back-up)
@@ -132,21 +209,24 @@ value first, or it will be reused:
 
 ```bash
 cd <the main folder of this repository>
-rm infra-v2/configure/playbooks/credentials/webhook-client-secret/<host>
+rm -f infra-v2/configure/playbooks/credentials/webhook-client-secret/<host>
+rm -f infra/configure/playbooks/credentials/webhook-client-secret/<host>
 ```
 
-Set `veriscope_version` in `infra-v2/configure/vars/upgrade-veriscope-vars.yaml` to
+Set `veriscope_version` in `infra/configure/vars/upgrade-veriscope-vars.yaml` to
 this release. Then run this from the main folder of the repository. Started from
 another folder, it stops the services and then fails:
 
 ```bash
-ansible-playbook -i infra-v2/configure/inventory/<nodes>.yaml \
-  -e @infra-v2/configure/vars/upgrade-veriscope-vars.yaml \
+ansible-playbook -i infra/configure/inventory/<nodes>.yaml \
+  -e @infra/configure/vars/upgrade-veriscope-vars.yaml \
   -e repo_url=https://github.com/ShyftNetwork/veriscope-v2.git \
-  infra-v2/configure/playbooks/upgrade-veriscope.yaml
+  infra/configure/playbooks/upgrade-veriscope.yaml
 ```
 
-If you use `infra` and not `infra-v2`, change it in all of these paths.
+The folders `infra` and `infra-v2` are now one folder, `infra`. If you added your own files
+to `infra-v2`, such as an inventory, credentials or Terraform settings, they are still in
+`infra-v2` after you pull. Move them to the same place in `infra` before you run anything.
 
 Do not leave out `repo_url`. Without it the playbook downloads the older
 `ShyftNetwork/veriscope` repository, which has none of these fixes.
@@ -319,6 +399,9 @@ its balance. If it does, the dashboard and the TA node are talking to each other
 
 ### What behaves differently
 
+- **Your own scripts that call the TA node directly (port 8080) stop working.** Every call
+  now needs a token signed with `WEBHOOK_CLIENT_SECRET`. Use the dashboard API instead.
+- API tokens of suspended users no longer work.
 - 2FA now protects the whole dashboard and its API. After 5 wrong codes, wait 5
   minutes. Turning 2FA off needs your password and a current code.
 - Public registration is closed. Create accounts with `php artisan createuser:admin`.
@@ -326,8 +409,13 @@ its balance. If it does, the dashboard and the TA node are talking to each other
   longer work.
 - Changing your email address needs your current password.
 - KYC messages are no longer sent to partners whose `API_URL` points to a private
-  or internal address.
-- `/kyc-template` accepts up to 120 requests a minute from each address.
+  or internal address, or redirects to another address.
+- `/kyc-template` accepts up to 120 requests a minute from each address. Its error
+  replies no longer contain internal details.
+- nginx on new bare metal and Ansible servers comes from Ubuntu. The `ondrej/nginx`
+  source no longer exists and made every `apt update` fail, so the scripts disable it.
+  Servers that installed nginx from it keep that version, which gets no more updates.
+- Terraform creates new servers with Ubuntu 24.04. Existing servers are not replaced.
 - The dashboard now runs on Laravel 12 and needs PHP 8.4.1 or later.
 - The setup scripts no longer print private keys or replace existing ones. Back up
   `veriscope_ta_node/.env` yourself.
