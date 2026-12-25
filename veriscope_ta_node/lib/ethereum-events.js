@@ -31,9 +31,9 @@ const DEFAULTS = {
 
 function toPlain(value) {
   if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map(toPlain);
   if (value && typeof value === 'object' && typeof value.toArray === 'function') {
-    // ethers Result: prefer named keys when the ABI has them
+    // ethers Result: prefer named keys when the ABI has them. A Result is also an
+    // Array, so this has to come before the plain array check or the names are lost
     const out = {};
     let named = false;
     try {
@@ -43,6 +43,7 @@ function toPlain(value) {
     if (!named) return value.toArray().map(toPlain);
     return out;
   }
+  if (Array.isArray(value)) return value.map(toPlain);
   return value;
 }
 
