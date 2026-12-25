@@ -17,9 +17,6 @@
 
 namespace App\Support;
 
-use Sop\CryptoTypes\Asymmetric\EC\ECPublicKey;
-use Sop\CryptoTypes\Asymmetric\EC\ECPrivateKey;
-use Sop\CryptoEncoding\PEM;
 use kornrunner\Keccak;
 
 use InvalidArgumentException;
@@ -50,37 +47,14 @@ class EthereumToolsUtils
      */
     public static function generateNewPrivateKey()
     {
+        // A valid key is between 1 and the secp256k1 group order minus 1
+        $order = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
 
-        $config = [
-            'private_key_type' => OPENSSL_KEYTYPE_EC,
-            'curve_name' => 'secp256k1'
-        ];
+        do {
+            $key = bin2hex(random_bytes(32));
+        } while ($key === str_repeat('0', 64) || strcmp($key, $order) >= 0);
 
-        $res = openssl_pkey_new($config);
-        if (!$res) {
-            throw new RuntimeException(
-                'ERROR: Failed to generate private key. -> ' . openssl_error_string()
-            );
-        }
-
-        // Generate Private Key
-        openssl_pkey_export($res, $priv_key);
-
-        // Get The Public Key
-        $key_detail = openssl_pkey_get_details($res);
-        $pub_key = $key_detail["key"];
-        $priv_pem = PEM::fromString($priv_key);
-
-        // Convert to Elliptic Curve Private Key Format
-        $ec_priv_key = ECPrivateKey::fromPEM($priv_pem);
-
-        // Then convert it to ASN1 Structure
-        $ec_priv_seq = $ec_priv_key->toASN1();
-
-        // Private Key & Public Key in HEX
-        $priv_key_hex = bin2hex($ec_priv_seq->at(1)->asOctetString()->string());
-
-        return $priv_key_hex;
+        return $key;
     }
 
     /**

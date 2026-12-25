@@ -13,6 +13,11 @@ class SystemChecksController extends Controller
     {
         $systemChecks = SystemChecksManager::runAllChecksForAPI();
 
+        // Reachable without a token for uptime monitoring: status only, no details
+        if (! auth('api')->check()) {
+            $systemChecks = array_map(fn ($check) => ['success' => $check['success']], $systemChecks);
+        }
+
         return response()->json($systemChecks);
     }
 }

@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api\Server;
 
 use Illuminate\Http\Request;
+use App\Support\TaNodeClient;
 use App\Http\Controllers\Controller;
 use App\{TrustAnchor, SandboxTrustAnchorUserCryptoAddress, VerifiedTrustAnchor, TrustAnchorExtraDataUnique, SmartContractAttestation, KycTemplate, KycTemplateState, UploadAddressFile};
 use App\Http\Requests\{CreateKycTemplateRequest, RetryKycTemplateRequest, GetTrustAnchorApiUrlRequest, EncryptIvmsRequest, DecryptIvmsRequest, CryptoProofRequest, SetTAKeyValuePairRequest, SetUploadAddressesRequest, GetUploadAddressesRequest};
 use Illuminate\Support\Facades\Log;
-use GuzzleHttp\Client;
 use GuzzleHttp\Throwable\ClientException;
 use App\Support\EthereumToolsUtils;
 use Illuminate\Validation\ValidationException;
@@ -30,7 +30,6 @@ class TrustAnchorController extends Controller
      */
       public function __construct()
       {
-          $this->http_api_url = env('HTTP_API_URL');
           $this->bloom_filter = new BloomFilter();
           $this->bloom_filter->setConfig(
             config('bloomfilter.host'),
@@ -153,10 +152,10 @@ class TrustAnchorController extends Controller
           $ta_key_value = $input['value'];
           $verifiedKey = DB::table('discovery_layer_keys')->get()->pluck('key')->toArray();
 
-          if (array_search($ta_key_name, $verifiedKey) != false) {
-            $url = $this->http_api_url.'/ta-set-key-value-pair?user_id=1&account='.$ta_account.'&ta_key_name='.$ta_key_name.'&ta_key_value='.$ta_key_value;
-            $client = new Client();
-            $res = $client->request('GET', $url);
+          if (in_array($ta_key_name, $verifiedKey, true)) {
+            $res = (new TaNodeClient)->get('/ta-set-key-value-pair', [
+              'user_id' => 1, 'account' => $ta_account, 'ta_key_name' => $ta_key_name, 'ta_key_value' => $ta_key_value,
+            ]);
 
             if ($res->getStatusCode() == 200) {
                 return response()->json([]);
@@ -452,7 +451,7 @@ class TrustAnchorController extends Controller
             if($throwable instanceof ValidationException){
               return response()->json(['error' => $throwable->errors() ],400);
             } else {
-              return response()->json(['error' => $throwable->getTrace() ],400);
+              return response()->json(['error' => $throwable->getMessage() ],400);
             }
 
 
@@ -511,7 +510,7 @@ class TrustAnchorController extends Controller
             if($throwable instanceof ValidationException){
               return response()->json(['error' => $throwable->errors() ],400);
             } else {
-              return response()->json(['error' => $throwable->getTrace() ],400);
+              return response()->json(['error' => $throwable->getMessage() ],400);
             }
 
 
@@ -575,8 +574,6 @@ class TrustAnchorController extends Controller
           $input = $request->all();
           $public_key = $input['public_key'];
           $ivms_json = $input['ivms_json'];
-          Log::debug($public_key);
-          Log::debug($ivms_json);
 
 
           try {
@@ -591,7 +588,7 @@ class TrustAnchorController extends Controller
 
           } catch (\Throwable $e) {
 
-            Log::error('TrustAnchorController encrypt_ivms_test: ' . print_r($e, true));
+            Log::error('TrustAnchorController encrypt_ivms_test: ' . $e->getMessage());
             return response()->json(['error' => $e->getMessage()],400);
 
           }
@@ -623,7 +620,7 @@ class TrustAnchorController extends Controller
 
           } catch (\Throwable $e) {
 
-            Log::error('TrustAnchorController decrypt_ivms_test: ' . print_r($e, true));
+            Log::error('TrustAnchorController decrypt_ivms_test: ' . $e->getMessage());
 
             return response()->json(['error' => $e->getMessage()],400);
 
@@ -659,8 +656,6 @@ class TrustAnchorController extends Controller
         $input = $request->all();
         $type = $input['type'];
         $template = $input['template'];
-        Log::debug($type);
-        Log::debug($template);
 
 
         try {

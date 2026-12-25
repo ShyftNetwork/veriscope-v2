@@ -19,8 +19,15 @@ class RedirectIfAccessRevoked
     {
         if(Auth::check()) {
             if(Auth::user()->status != 'active') {
+              $status = Auth::user()->status;
+
+              // API guards are stateless: nothing to log out of, just refuse
+              if($request->is('api/*')) {
+                return response()->json(['message' => 'Account '.$status], 403);
+              }
+
               Auth::logout();
-              return redirect('/errors/'.Auth::user()->status);
+              return redirect('/errors/'.$status);
             }
         }
         return $next($request);

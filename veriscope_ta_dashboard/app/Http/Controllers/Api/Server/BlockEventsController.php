@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api\Server;
 
 use Illuminate\Http\Request;
+use App\Support\TaNodeClient;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Log;
 use App\{LatestBlockEvents};
 use App\Http\Requests\{EditLatestBlockEventNumberRequest, RefreshEventSyncRequest};
-use GuzzleHttp\Client;
 
 
 class BlockEventsController extends Controller
@@ -20,7 +20,6 @@ class BlockEventsController extends Controller
      */
       public function __construct()
       {
-        $this->http_api_url = env('HTTP_API_URL');
       }
 
 
@@ -41,14 +40,12 @@ class BlockEventsController extends Controller
       {
 
         $startBlock = $request->input('startBlock', 1);
-        $url = $this->http_api_url.'/refresh_event_sync?startBlock='.$startBlock;
-        $client = new Client();
-        $res = $client->request('GET', $url);
+        $res = (new TaNodeClient)->get('/refresh_event_sync', ['startBlock' => $startBlock]);
         if($res->getStatusCode() == 200) {
-          response()->json(['status' => 'success']);
+          return response()->json(['status' => 'success']);
 
         } else {
-          response()->json(['status' => 'fail']);
+          return response()->json(['status' => 'fail']);
         }
 
       }

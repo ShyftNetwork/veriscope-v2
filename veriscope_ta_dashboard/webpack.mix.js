@@ -7,23 +7,6 @@ const rootPath = process.cwd();
 let glob = require("glob-all");
 let PurgecssPlugin = require("purgecss-webpack-plugin");
 
-// Used to remove bluebird promise warnings emitted from KSS
-const promise = require('bluebird');
-promise.config({
-	warnings: false,
-});
-
-// KSS settings
-const KssWebpackPlugin = require('kss-webpack-plugin');
-const KssConfig = {
-	source: ['./resources/sass'],
-	destination: `public/styleguide`,
-	homepage: '../../../readme.md',
-	title: 'Shyft Styleguide',
-	css:['/css/app.css'],
-	//js: ['/js/manifest.js','/js/vendor.js','/js/app.js']
-};
-
 const config = {
 	paths: {
 		assets: path.join(rootPath, 'sass'),
@@ -68,7 +51,6 @@ let webpackConfig = {
 				],
 			},
 		}),
-		new KssWebpackPlugin(KssConfig),
 	],
 };
 

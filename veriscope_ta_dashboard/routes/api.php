@@ -21,7 +21,7 @@ if (App::environment('new_prod')) {
 $throttleLimits = 'throttle:50,1';
 if(config('app.env') == 'local') 'throttle:99999,1';
 
-Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
+Route::group(['middleware' => ['auth:api', 'shyft.revoked', $throttleLimits]], function() {
 
     Route::group(['prefix' => 'v1/server', 'namespace' => 'Api\Server'], function() {
 

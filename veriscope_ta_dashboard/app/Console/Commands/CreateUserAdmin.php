@@ -71,7 +71,7 @@ class CreateUserAdmin extends Command
 
         $user->attachRole($memberRole);
 
-        $this->info('The admin user was created successfully with email:'.$email.' and password:'.$password);
+        $this->info('The admin user was created successfully with email:'.$email);
 
     }
 

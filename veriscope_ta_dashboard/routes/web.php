@@ -15,13 +15,15 @@ if (App::environment('new_prod')) {
 
 // TODO: clean up all closures and move to controllers (so we can cache the routes)
 
-Auth::routes();
+// Accounts are created with `php artisan createuser:admin`; every account can use
+// the signing API, so public registration stays off.
+Auth::routes(['register' => false]);
 
 Route::post('webhook','WebhookController@webhook_request');
 
 Route::get('webhook-post-ta-data', 'WebhookController@webhook_post_ta_data');
 
-Route::post('kyc-template', '\App\Http\Controllers\KycTemplateV1Controller@kyc_template_v1_request');
+Route::post('kyc-template', '\App\Http\Controllers\KycTemplateV1Controller@kyc_template_v1_request')->middleware('throttle:120,1');
 Route::get('veriscope-version', '\App\Http\Controllers\KycTemplateV1Controller@kyc_template_version');
 
 Route::post('ivms101-validate/complete', 'IVMS101Controller@index')->middleware('jsonschema.validate:complete');
@@ -43,19 +45,13 @@ Route::group(['middleware' => ['auth']], function() {
     Route::get('/2fa','PasswordSecurityController@show2faForm');
     Route::post('/generate2faSecret','PasswordSecurityController@generate2faSecret')->name('generate2faSecret');
     Route::post('/2fa','PasswordSecurityController@enable2fa')->name('enable2fa');
-    // Disabling 2FA must itself be behind the 2FA gate: a session that has not
-    // passed the current OTP cannot switch 2FA off (password alone is not enough).
-    Route::post('/disable2fa','PasswordSecurityController@disable2fa')->name('disable2fa')->middleware('2fa');
+    // Needs a verified 2FA session plus the password and a current code
+    Route::post('/disable2fa','PasswordSecurityController@disable2fa')->name('disable2fa')->middleware(['2fa', 'throttle:5,5']);
 });
 Route::post('/2faVerify', function () {
     return redirect(URL()->previous());
 })->name('2faVerify')->middleware('2fa');
 
-
-
-// set password routes after initial access has been granted
-Route::get('auth/password/set/{token}', 'Auth\OnboardController@passwordSet');
-Route::post('auth/password/assign', 'Auth\OnboardController@passwordAssign')->name('password.assign');
 
 
 if(config('shyft.onboarding')) {
@@ -66,8 +62,6 @@ if(config('shyft.onboarding')) {
   // Request access to the website
   Route::get('requested', function () { return view('auth.requested'); })->name('requested');
 
-
-  Route::get('auth/email/manage', function () { return view('auth.email.manage'); })->name('email.manage');
 
 
     Route::group(['middleware' => ['shyft.revoked', 'auth','2fa']], function() {
@@ -92,6 +86,7 @@ if(config('shyft.onboarding')) {
             })->name('password.manage');
 
             Route::put('password/manage', '\App\Http\Controllers\Auth\OnboardController@passwordUpdate')->name('password.manage.update');
+            Route::get('email/manage', function () { return view('auth.email.manage'); })->name('email.manage');
             Route::put('email/manage', '\App\Http\Controllers\Auth\OnboardController@emailUpdate')->name('email.manage.update');
         });
 
@@ -101,8 +96,8 @@ if(config('shyft.onboarding')) {
             Route::get('settings', function () { return view('auth.settings');})->name('settings');
             Route::get('account/settings', function () { return view('auth.account-settings');})->name('account-settings');
             Route::get('tokens', '\App\Http\Controllers\Backoffice\TokenController@index')->name('token.index');
-            Route::get('tokens/create', '\App\Http\Controllers\Backoffice\TokenController@create')->name('token.create');
-            Route::get('tokens/revoke/{id}', '\App\Http\Controllers\Backoffice\TokenController@revoke')->name('token.revoke');
+            Route::post('tokens/create', '\App\Http\Controllers\Backoffice\TokenController@create')->name('token.create');
+            Route::post('tokens/revoke/{id}', '\App\Http\Controllers\Backoffice\TokenController@revoke')->name('token.revoke');
             Route::get('constants', '\App\Http\Controllers\Backoffice\ConstantsController@index')->name('constants.index')->middleware('can:edit,App\Constant');
             Route::put('constants/update', '\App\Http\Controllers\Backoffice\ConstantsController@update')->name('constants.update')->middleware('can:edit,App\Constant');
         });

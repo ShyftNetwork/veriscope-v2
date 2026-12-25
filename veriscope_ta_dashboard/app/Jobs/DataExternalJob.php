@@ -63,7 +63,7 @@ class DataExternalJob implements ShouldQueue
 
         WebhookCall::create()
         ->url($url)
-        ->meta(['invokedMethod' => $this->invokedMethod, 'hasState' => true])
+        ->meta(['counterparty' => true, 'invokedMethod' => $this->invokedMethod, 'hasState' => true])
         ->payload([
           "eventType" => $this->invokedMethod,
           "kycTemplate" => $kycTemplateJSON['data']

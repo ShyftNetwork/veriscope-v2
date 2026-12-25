@@ -14,7 +14,7 @@ class AddPurchaseFlowToRolesTable extends Migration
      */
     public function up()
     {
-        factory(Role::class)->create([
+        Role::forceCreate([
             'name'  => 'Purchase Flow Access',
             'slug'  => 'purchaseflow',
             'group' => 'default',

@@ -27,7 +27,6 @@ class User extends Authenticatable implements HasRoleContract
         'middle_name',
         'email',
         'password',
-        'remember_token',
         'last_name',
         'dob',
         'gender',
