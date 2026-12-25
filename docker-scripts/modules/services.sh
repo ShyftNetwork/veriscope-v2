@@ -51,7 +51,11 @@ full_laravel_setup() {
         docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
 
         echo_info "Installing Passport..."
-        docker compose -f "$COMPOSE_FILE" exec app php artisan passport:install --force
+        # Create the tables first: passport:install asks before it runs migrations in
+        # production, "No" is the default, and without them no client is created
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan vendor:publish --tag=passport-migrations
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan migrate --force
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan passport:install --force --no-interaction
 
         # Fix OAuth key permissions (passport:install creates them as root)
         echo_info "Fixing OAuth key permissions..."
