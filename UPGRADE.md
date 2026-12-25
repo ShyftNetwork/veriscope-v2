@@ -16,12 +16,16 @@ There are two ways to do it:
 | | [Move to a new server](#move-to-a-new-server) | Upgrade in place (steps 1 to 7) |
 |---|---|---|
 | Best for | Most installs, and any server that may have been attacked | A small Docker install on a server you trust |
-| Old server | Not changed, so you can go back | Changed. Going back needs your backup |
+| Old server | Stopped, but nothing is deleted, so you can go back | Changed. Going back needs your backup |
 | Outage | A few minutes, once the new server has synced | While images build or packages install |
 | Result | Docker | The same kind of install as before |
 
-**Ubuntu 20.04:** the PHP version this release needs is no longer available for it.
-Move to a new server.
+**Bare metal or Ansible on Ubuntu 20.04:** the PHP version this release needs is no longer
+available for it. Move to a new server.
+
+In Docker, `./docker-scripts/setup-docker.sh` without a command looks at the server and
+asks which way you want. On bare metal it is option `v` in the `setup-vasp.sh` menu. Both
+are there once you have pulled this version. The steps below are the same ones, with the commands typed by hand.
 
 ## Move to a new server
 
@@ -130,7 +134,7 @@ git rev-parse HEAD > ../veriscope-backup/commit
 cp .env ../veriscope-backup/root.env
 cp veriscope_ta_dashboard/.env ../veriscope-backup/dashboard.env
 cp veriscope_ta_node/.env ../veriscope-backup/node.env
-./docker-scripts/modules/backup-restore.sh backup-db
+COMPOSE_FILE="$PWD/docker-compose.yml" ./docker-scripts/modules/backup-restore.sh backup-db
 docker compose cp app:/var/www/html/storage ../veriscope-backup/storage
 docker compose exec redis redis-cli SAVE
 docker compose cp redis:/data ../veriscope-backup/redis
@@ -141,12 +145,16 @@ docker tag $(docker inspect -f '{{.Image}}' veriscope-ta-node) veriscope-old-ta-
 ```
 
 Run these before `git pull`. The database backup is saved in `docker-scripts/backups/`.
+Check that the new file is there before you go on.
 
 Bare metal and Ansible:
 
 ```bash
 sudo -u postgres pg_dump trustanchor | gzip > trustanchor-before-upgrade.sql.gz
 ```
+
+This is for a database on the same server with the default name. Yours is in `DB_HOST`
+and `DB_DATABASE` in `veriscope_ta_dashboard/.env`.
 
 Also copy the dashboard's `storage` folder and both `.env` files.
 
@@ -161,6 +169,8 @@ git pull
 ./docker-scripts/setup-docker.sh upgrade
 ```
 
+If `git pull` stops, see [If `git pull` stops](#if-git-pull-stops).
+
 This backs up the database, rebuilds the images, replaces the dashboard code and
 runs the migrations. If they are still on the old versions, it also moves the
 database from PostgreSQL 12 to 17 and Redis to version 8, and sets a Redis password
@@ -170,7 +180,20 @@ kept. If it stops with an error, fix the problem and run it again.
 Do not use `docker compose build` and `up` on their own. The dashboard code lives in
 the `app_data` volume, so a rebuild alone keeps running the old version.
 
+#### If `git pull` stops
+
+It names the files you changed, often `static-nodes.json`. For each of them: copy it to
+another folder, run `git checkout -- <file>`, and pull again. Do not use `git stash` or
+`git reset --hard`: they also undo your changes to the tracked `.env` files.
+
 #### Bare metal
+
+`git remote -v` must show `ShyftNetwork/veriscope-v2`. If it shows the older
+`ShyftNetwork/veriscope`, there is nothing new to pull: run
+`git remote set-url origin https://github.com/ShyftNetwork/veriscope-v2.git` first.
+
+`node -v` must show 22.23.4 or later. If it does not, run
+`apt-get update && apt-get install --only-upgrade nodejs`.
 
 Run as root. Replace `serviceuser` with the user your services run as
 (`systemctl show -p User ta`).
@@ -193,13 +216,14 @@ sudo -u $RUN_AS npm run prod
 sudo -u $RUN_AS php artisan migrate --force
 sudo -u $RUN_AS php artisan optimize:clear
 
+# The signing key and passwords: only for the services and PHP
+chown $RUN_AS:www-data .env ../veriscope_ta_node/.env
+chmod 640 .env ../veriscope_ta_node/.env
+
 systemctl restart php8.4-fpm ta ta-wss ta-schedule horizon ta-node-1
 ```
 
-If `git pull` complains about `composer.lock`, `package-lock.json` or
-`static-nodes.json`, move the
-files it names out of the way and pull again. Do not use `git stash` or
-`git reset --hard`: they also undo your changes to the tracked `.env` files.
+If `git pull` stops, see [If `git pull` stops](#if-git-pull-stops).
 
 #### Ansible
 
@@ -295,7 +319,21 @@ systemctl daemon-reload
 systemctl restart ta-node-1
 ```
 
-**Nethermind.** In the `JsonRpc` section of its configuration
+**Websocket server (port 6001).** Browsers reach it through nginx, so it only has to listen on
+this server. The Ansible upgrade already changed this. On bare metal:
+
+```bash
+sed -i 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
+systemctl daemon-reload
+systemctl restart ta-wss
+```
+
+**Nethermind (port 8545).** New Ansible installs and `upgrade-nethermind.yaml` do this for you:
+on one server it listens on `127.0.0.1`, and on a separate server a firewall rule lets in only
+the `private_ip` of each host in the `web` group. Every `web` host needs a correct `private_ip`
+in your inventory; without one, the playbook stops.
+
+To do it yourself, in the `JsonRpc` section of its configuration
 (`/opt/nm/config.cfg` on bare metal):
 
 - Remove `"Personal"` from `EnabledModules`.
@@ -313,7 +351,7 @@ Older versions could leak all of these. Finish step 3 first.
 
 | Install | How |
 |---|---|
-| Docker | `./docker-scripts/manage-secrets.sh webhook`, then `docker compose restart app ta-node` |
+| Docker | `./docker-scripts/setup-docker.sh regenerate-webhook-secret` |
 | `scripts` | `sudo scripts/setup-vasp.sh`, option 10 |
 | `scripts-v2` | `sudo scripts-v2/setup-vasp.sh`, option 16 |
 
@@ -334,7 +372,9 @@ Create new tokens in the dashboard and update every system that calls the API.
 
 **Passwords and 2FA.** Every dashboard user should set a new password and turn 2FA
 on. If 2FA was already on, turn it off and on again to get a new secret. Also look
-for accounts you do not recognise, because older versions allowed anyone to register:
+for accounts you do not recognise, because older versions allowed anyone to register.
+Open the database with `docker compose exec postgres psql -U trustanchor trustanchor`, or on
+bare metal with `sudo -u postgres psql trustanchor`:
 
 ```sql
 SELECT id, email, created_at FROM users ORDER BY id;
@@ -401,8 +441,13 @@ its balance. If it does, the dashboard and the TA node are talking to each other
 
 - **Your own scripts that call the TA node directly (port 8080) stop working.** Every call
   now needs a token signed with `WEBHOOK_CLIENT_SECRET`. Use the dashboard API instead.
+- The TA node does not start without `WEBHOOK_CLIENT_SECRET`. It must be the same in both
+  `.env` files.
+- The queue page of the TA node (`/arena`) can no longer be opened directly.
+- Attestations that were still waiting in the TA node's queue during the upgrade fail. Do not
+  send new ones shortly before you start, and send failed ones again.
 - API tokens of suspended users no longer work.
-- 2FA now protects the whole dashboard and its API. After 5 wrong codes, wait 5
+- 2FA now protects the whole dashboard. Calls with an API token need no code. After 5 wrong codes, wait 5
   minutes. Turning 2FA off needs your password and a current code.
 - Public registration is closed. Create accounts with `php artisan createuser:admin`.
 - Password reset links expire and work once. Links sent before the upgrade no
@@ -415,7 +460,11 @@ its balance. If it does, the dashboard and the TA node are talking to each other
 - nginx on new bare metal and Ansible servers comes from Ubuntu. The `ondrej/nginx`
   source no longer exists and made every `apt update` fail, so the scripts disable it.
   Servers that installed nginx from it keep that version, which gets no more updates.
+- `install-veriscope.yaml` stops when Veriscope is already installed, because installing
+  again deleted its keys. To start over on purpose, add `-e allow_reinstall=true`.
+- On bare metal, a full install no longer deletes the chain data.
 - Terraform creates new servers with Ubuntu 24.04. Existing servers are not replaced.
+- Nethermind goes from 1.25.4 to 1.39.3. In Docker this happens during the upgrade.
 - The dashboard now runs on Laravel 12 and needs PHP 8.4.1 or later.
 - The setup scripts no longer print private keys or replace existing ones. Back up
   `veriscope_ta_node/.env` yourself.
