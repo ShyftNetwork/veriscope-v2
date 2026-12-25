@@ -21,7 +21,7 @@ migrate_nethermind_config() {
         echo_warn "jq not found; cannot migrate ${cfg} for Nethermind 1.39. Install jq and re-run."
         return 1
     fi
-    if ! jq -e '(.Init.IsMining != null) or (.Init.StoreReceipts != null) or (.Pruning.Enabled != null) or (.Sync.FastBlocks != null)' "$cfg" >/dev/null; then
+    if ! jq -e '(.Init.IsMining != null) or (.Init.StoreReceipts != null) or (.Pruning.Enabled != null) or (.Sync.FastBlocks != null) or (.Init.DiscoveryEnabled != false)' "$cfg" >/dev/null; then
         echo_info "✓ Nethermind config already uses 1.39 keys"
         return 0
     fi
@@ -36,6 +36,8 @@ migrate_nethermind_config() {
       | (if .Pruning.Enabled != null then .Pruning = ((.Pruning // {}) + {Mode: (if .Pruning.Enabled then "Hybrid" else "None" end)}) | del(.Pruning.Enabled) else . end)
       # Sync.FastBlocks was removed
       | (if .Sync.FastBlocks != null then del(.Sync.FastBlocks) else . end)
+      # 1.39 drops working peers, static ones included, when discovery pings fail
+      | .Init.DiscoveryEnabled = false
     ' "${cfg}.pre-1.39.bak" > "$cfg" || { cp -a "${cfg}.pre-1.39.bak" "$cfg"; echo_error "jq migration failed; config restored"; return 1; }
     echo_info "✓ Config migrated (backup at ${cfg}.pre-1.39.bak)"
     return 0
@@ -73,7 +75,7 @@ install_or_update_nethermind() {
                 "BaseDbPath": "nethermind_db/vasp",
                 "LogFileName": "/var/log/nethermind.log",
                 "StaticNodesPath": "static-nodes.json",
-                "DiscoveryEnabled": true,
+                "DiscoveryEnabled": false,
                 "PeerManagerEnabled": true
             },
             "Network": {
