@@ -220,7 +220,6 @@ another folder, it stops the services and then fails:
 ```bash
 ansible-playbook -i infra/configure/inventory/<nodes>.yaml \
   -e @infra/configure/vars/upgrade-veriscope-vars.yaml \
-  -e repo_url=https://github.com/ShyftNetwork/veriscope-v2.git \
   infra/configure/playbooks/upgrade-veriscope.yaml
 ```
 
@@ -228,8 +227,9 @@ The folders `infra` and `infra-v2` are now one folder, `infra`. If you added you
 to `infra-v2`, such as an inventory, credentials or Terraform settings, they are still in
 `infra-v2` after you pull. Move them to the same place in `infra` before you run anything.
 
-Do not leave out `repo_url`. Without it the playbook downloads the older
-`ShyftNetwork/veriscope` repository, which has none of these fixes.
+The playbook downloads `ShyftNetwork/veriscope-v2`. Earlier versions of it downloaded the
+older `ShyftNetwork/veriscope`, which has none of these fixes, so pull this repository on
+the machine you run Ansible from first. To use your own copy, add `-e repo_url=<address>`.
 
 ### 3. Remove the stored private keys
 

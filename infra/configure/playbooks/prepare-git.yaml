@@ -16,12 +16,13 @@
     - name: Set repo org, name, root
       ansible.builtin.set_fact:
         repo_org: ShyftNetwork
-        repo_name: "{{ 'veriscope-internal' if use_internal_repo is defined and use_internal_repo is true else 'veriscope' }}"
+        repo_name: "{{ 'veriscope-internal' if use_internal_repo is defined and use_internal_repo is true else 'veriscope-v2' }}"
         src_root: /src
 
+    # Servers installed from the older ShyftNetwork/veriscope keep their git folder here
     - name: Set src dir name
       ansible.builtin.set_fact:
-        src_dir_name: "{{ repo_name }}.git"
+        src_dir_name: "{{ 'veriscope' if repo_name == 'veriscope-v2' else repo_name }}.git"
 
     - name: Set src dir path
       ansible.builtin.set_fact:
