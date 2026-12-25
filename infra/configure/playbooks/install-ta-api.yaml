@@ -3,7 +3,7 @@
   hosts: web
   gather_facts: true
   vars:
-    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=20 chars=ascii_letters,digits', seed=inventory_hostname) }}"
+    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=64 chars=ascii_letters,digits') }}"
   tasks:
     - name: Check inputs - Install TA API
       ansible.builtin.assert:

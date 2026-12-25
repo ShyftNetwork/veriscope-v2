@@ -53,8 +53,7 @@ LOG_LEVEL=error" $ENVDEST
     echo_info "Set APP_ENV=production, APP_DEBUG=false, LOG_LEVEL=error"
 
     echo_info "Database created: $PGDATABASE"
-    echo_info "User: $PGUSER / Password: $PGPASS"
-    echo_warn "Save these credentials securely!"
+    echo_info "User: $PGUSER (password saved in veriscope_ta_dashboard/.env)"
 
     return 0
 }

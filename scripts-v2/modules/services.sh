@@ -54,18 +54,24 @@ full_laravel_setup() {
 
     echo_info "Building Node.js assets..."
     su $SERVICE_USER -c "npm install --legacy-peer-deps"
-    su $SERVICE_USER -c "npm run development"
+    su $SERVICE_USER -c "npm run prod"
 
     echo_info "Installing PHP dependencies..."
-    su $SERVICE_USER -c "composer install"
+    su $SERVICE_USER -c "composer install --no-dev"
 
     echo_info "Running migrations..."
-    su $SERVICE_USER -c "php artisan migrate"
-    su $SERVICE_USER -c "php artisan db:seed"
-    su $SERVICE_USER -c "php artisan key:generate"
-    su $SERVICE_USER -c "php artisan passport:install"
-    su $SERVICE_USER -c "php artisan encrypt:generate"
-    su $SERVICE_USER -c "php artisan passportenv:link"
+    su $SERVICE_USER -c "php artisan migrate --force"
+
+    # First install only. New keys would make existing encrypted data unreadable.
+    if grep -qE '^APP_KEY=.+' .env && test -s storage/app/eloquent_encryption; then
+        echo_info "Existing install: keeping the application, Passport and encryption keys"
+    else
+        su $SERVICE_USER -c "php artisan db:seed --force"
+        su $SERVICE_USER -c "php artisan key:generate --force"
+        su $SERVICE_USER -c "php artisan passport:install"
+        su $SERVICE_USER -c "php artisan encrypt:generate"
+        su $SERVICE_USER -c "php artisan passportenv:link"
+    fi
 
     chgrp -R www-data ./
     chmod -R 0770 ./storage
@@ -141,7 +147,7 @@ install_node_deps() {
     echo_info "Installing Node.js dependencies..."
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
     su $SERVICE_USER -c "npm install --legacy-peer-deps"
-    su $SERVICE_USER -c "npm run development"
+    su $SERVICE_USER -c "npm run prod"
     popd >/dev/null
     echo_info "Node.js dependencies installed"
     return 0
@@ -150,7 +156,7 @@ install_node_deps() {
 install_laravel_deps() {
     echo_info "Installing Laravel (PHP) dependencies..."
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-    su $SERVICE_USER -c "composer install"
+    su $SERVICE_USER -c "composer install --no-dev"
     popd >/dev/null
     echo_info "Laravel dependencies installed"
     return 0
@@ -164,7 +170,7 @@ install_horizon() {
     echo_info "Installing Laravel Horizon..."
 
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-    su $SERVICE_USER -c "composer update"
+    su $SERVICE_USER -c "composer install --no-dev"
     su $SERVICE_USER -c "php artisan horizon:install"
     su $SERVICE_USER -c "php artisan migrate"
     popd >/dev/null
@@ -407,7 +413,7 @@ install_redis_bloom() {
 
     chmod 775 "$directory"
     chown -R $SERVICE_USER .
-    su $SERVICE_USER -c "composer update"
+    su $SERVICE_USER -c "composer install --no-dev"
 
     systemctl restart php8.4-fpm
     if [ -f "$NGINX_CFG" ]; then

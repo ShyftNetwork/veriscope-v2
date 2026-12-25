@@ -49,7 +49,7 @@ generate_secret() {
 # Generate password with pwgen
 generate_password() {
     local length=${1:-20}
-    pwgen -B $length 1
+    pwgen -s $length 1
 }
 
 # Returns 0 if $1 >= $2 (dotted version compare, e.g. php_version_ge 8.4.27 8.4.16)

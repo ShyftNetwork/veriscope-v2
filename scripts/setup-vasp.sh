@@ -100,9 +100,15 @@ echo "+ Service user will be $SERVICE_USER"
 # should be run only once, but we will ask this be done by the user, i.e. generate an ETH public/private key pair
 # and enter the information/provide it to ansible via variable values
 function create_sealer_pk {
+	# Never replace a live trust anchor key: it cannot be recovered.
+	if grep -qE '^TRUST_ANCHOR_PK="?(0x)?[0-9a-fA-F]{64}' $INSTALL_ROOT/veriscope_ta_node/.env 2>/dev/null; then
+		echo "Keeping the existing trust anchor key in veriscope_ta_node/.env"
+		return 0
+	fi
+
 	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
 
-	su $SERVICE_USER -c "npm install --legacy-peer-deps web3 dotenv"
+	su $SERVICE_USER -c "npm install --legacy-peer-deps"
 	local OUTPUT=$(node -e 'require("./create-account").trustAnchorCreateAccount()')
 	SEALERACCT=$(echo $OUTPUT | jq -r '.address')
 	SEALERPK=$(echo $OUTPUT | jq -r '.privateKey');
@@ -162,7 +168,7 @@ function install_redis_bloom {
 
 	 chmod 775 "$directory"
  	 chown -R $SERVICE_USER .
-	 su $SERVICE_USER -c "composer update"
+	 su $SERVICE_USER -c "composer install --no-dev"
 
 	 systemctl restart php8.4-fpm
  	 systemctl restart nginx
@@ -177,7 +183,7 @@ function create_postgres_trustanchor_db {
 	if su postgres -c "psql -t -c '\du'" | cut -d \| -f 1 | grep -qw trustanchor; then
 		echo "Postgres user trustanchor already exists."
 	else
-		PGPASS=$(pwgen -B 20 1)
+		PGPASS=$(pwgen -s 32 1)
 		PGDATABASE=trustanchor
 		PGUSER=trustanchor
 
@@ -192,7 +198,7 @@ function create_postgres_trustanchor_db {
 		sed -i "s#DB_USERNAME=.*#DB_USERNAME=$PGUSER#g" $ENVDEST
 		sed -i "s#DB_PASSWORD=.*#DB_PASSWORD=$PGPASS#g" $ENVDEST
 
-		echo "  New postgres user $PGUSER / password $PGPASS / database $PGDATABASE "
+		echo "  New postgres user $PGUSER / database $PGDATABASE (password is in $ENVDEST)"
 	fi
 }
 
@@ -235,7 +241,7 @@ function refresh_dependencies() {
 		npm install -g wscat
 	fi
 
-	SHARED_SECRET=$(pwgen -B 10 1)
+	SHARED_SECRET=$(pwgen -s 64 1)
 
 	# force upgrade composer by reinstalling
 	# from https://getcomposer.org/doc/faqs/how-to-install-composer-programmatically.md
@@ -288,8 +294,8 @@ function install_or_update_nethermind() {
 	if ! test -s $NETHERMIND_CFG; then
 		echo "Installing default $NETHERMIND_CFG"
 		create_sealer_pk
-		echo "New sealer ACCOUNT/PK will be $SEALERACCT, $SEALERPK"
-		echo "MAKE A NOTE OF THIS SOMEPLACE SAFE"
+		echo "The trust anchor key is in $INSTALL_ROOT/veriscope_ta_node/.env"
+		echo "BACK THAT FILE UP SOMEPLACE SAFE"
 		echo '{
 			"Init": {
 				"WebSocketsEnabled": true,
@@ -311,9 +317,9 @@ function install_or_update_nethermind() {
 			},
 			"JsonRpc": {
 				"Enabled": true,
-				"Host": "0.0.0.0",
+				"Host": "127.0.0.1",
 				"Port": 8545,
-				"EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Personal", "Proof", "Net", "Health", "Rpc"]
+				"EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Proof", "Net", "Health", "Rpc"]
 			},
 			"Aura": {
 				"ForceSealing": true,
@@ -486,19 +492,22 @@ function install_or_update_laravel {
 
 	echo "Setting up node.js elements of PHP application..."
 	su $SERVICE_USER -c "npm install --legacy-peer-deps"
-	su $SERVICE_USER -c "npm run development"
+	su $SERVICE_USER -c "npm run prod"
 
 	echo "Setting up PHP and deploying..."
-	su $SERVICE_USER -c "composer install"
-	su $SERVICE_USER -c "php artisan migrate"
+	su $SERVICE_USER -c "composer install --no-dev"
+	su $SERVICE_USER -c "php artisan migrate --force"
 
-	# ONLY ONCE. SHOULD not run on update
-	su $SERVICE_USER -c "php artisan db:seed"
-	su $SERVICE_USER -c "php artisan key:generate"
-	su $SERVICE_USER -c "php artisan passport:install"
-	su $SERVICE_USER -c "php artisan encrypt:generate"
-	su $SERVICE_USER -c "php artisan passportenv:link"
-	# ONLY ONCE. SHOULD not run on update
+	# First install only. New keys would make existing encrypted data unreadable.
+	if grep -qE '^APP_KEY=.+' .env && test -s storage/app/eloquent_encryption; then
+		echo "Existing install: keeping the application, Passport and encryption keys"
+	else
+		su $SERVICE_USER -c "php artisan db:seed --force"
+		su $SERVICE_USER -c "php artisan key:generate --force"
+		su $SERVICE_USER -c "php artisan passport:install"
+		su $SERVICE_USER -c "php artisan encrypt:generate"
+		su $SERVICE_USER -c "php artisan passportenv:link"
+	fi
 
 	chgrp -R www-data ./
 	chmod -R 0770 ./storage
@@ -590,7 +599,7 @@ function install_passport_client_env(){
 
 function install_horizon() {
 	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "composer update"
+	su $SERVICE_USER -c "composer install --no-dev"
 	# ONLY ONCE.
 	su $SERVICE_USER -c "php artisan horizon:install"
 	# ONLY ONCE.
@@ -616,7 +625,7 @@ function install_horizon() {
 function regenerate_webhook_secret() {
 
 	echo "Generating new shared secret..."
-	SHARED_SECRET=$(pwgen -B 20 1)
+	SHARED_SECRET=$(pwgen -s 64 1)
 
 	ENVDEST=$INSTALL_ROOT/veriscope_ta_dashboard/.env
 	sed -i "s#WEBHOOK_CLIENT_SECRET=.*#WEBHOOK_CLIENT_SECRET=$SHARED_SECRET#g" $ENVDEST

@@ -5,7 +5,7 @@
   vars:
     app_url: "https://{{ inventory_hostname }}"
     shyft_onboarding_url: "https://{{ inventory_hostname }}"
-    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=20 chars=ascii_letters,digits', seed=inventory_hostname) }}"
+    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=64 chars=ascii_letters,digits') }}"
 
   tasks:
     - name: Fetch TA DB Cluster secrets
@@ -118,7 +118,7 @@
 
     # su $SERVICE_USER -c "npm run development"
     - name: Start node.js components of TA Dashboard app (npm run)
-      shell: npm run development
+      shell: npm run prod
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
@@ -131,8 +131,9 @@
     # su $SERVICE_USER -c "php artisan migrate"
     - name: Install PHP deps of TA Dashboard app (composer install and php artisan migrate)
       shell: |
-        composer install
-        php artisan migrate
+        set -e
+        composer install --no-dev
+        php artisan migrate --force
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
@@ -147,8 +148,8 @@
     # # ONLY ONCE. SHOULD not run on update
     - name: Deploy Trust Anchor dashboard app
       shell: |
-        php artisan db:seed
-        php artisan key:generate
+        php artisan db:seed --force
+        php artisan key:generate --force
         php artisan passport:install
         php artisan encrypt:generate
         php artisan passportenv:link
@@ -213,9 +214,10 @@
     # popd >/dev/null
     - name: Publish horizon - Install TA Dashboard app
       shell: |
-        composer update
+        set -e
+        composer install --no-dev
         php artisan horizon:publish
-        php artisan migrate
+        php artisan migrate --force
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash

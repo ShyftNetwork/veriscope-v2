@@ -9,6 +9,7 @@
 **/veriscope.tar.gz
 **/veriscope-nodes.yaml
 infra/configure/playbooks/credentials/*
+infra-v2/configure/playbooks/credentials/*
 **/*.tfplan
 infra/terraform/instances/.ssh/*
 infra/lambdas/**/output.json

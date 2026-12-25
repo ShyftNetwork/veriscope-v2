@@ -26,7 +26,7 @@ full_laravel_setup() {
     echo_info "Running full Laravel setup..."
 
     echo_info "Installing Composer dependencies..."
-    if ! docker compose -f "$COMPOSE_FILE" exec app composer install; then
+    if ! docker compose -f "$COMPOSE_FILE" exec app composer install --no-dev; then
         echo_error "Composer install failed"
         return 1
     fi
@@ -36,29 +36,29 @@ full_laravel_setup() {
         echo_warn "Database migrations failed or already up to date"
     fi
 
-    echo_info "Seeding database..."
-    if docker compose -f "$COMPOSE_FILE" exec app php artisan db:seed --force; then
-        echo_info "Database seeded successfully"
+    # First install only. New keys would make existing encrypted data unreadable.
+    if docker compose -f "$COMPOSE_FILE" exec -T app sh -c "grep -qE '^APP_KEY=.+' .env && test -s storage/app/eloquent_encryption"; then
+        echo_info "Existing install: keeping the application, Passport and encryption keys"
     else
-        echo_warn "Database seeding failed (may already be seeded)"
-    fi
+        echo_info "Seeding database..."
+        if docker compose -f "$COMPOSE_FILE" exec app php artisan db:seed --force; then
+            echo_info "Database seeded successfully"
+        else
+            echo_warn "Database seeding failed (may already be seeded)"
+        fi
 
-    echo_info "Generating application key..."
-    docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
+        echo_info "Generating application key..."
+        docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
 
-    echo_info "Installing Passport..."
-    docker compose -f "$COMPOSE_FILE" exec app php artisan passport:install --force
+        echo_info "Installing Passport..."
+        docker compose -f "$COMPOSE_FILE" exec app php artisan passport:install --force
 
-    # Fix OAuth key permissions (passport:install creates them as root)
-    echo_info "Fixing OAuth key permissions..."
-    docker compose -f "$COMPOSE_FILE" exec app chown serviceuser:serviceuser /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" exec app chmod 600 /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
+        # Fix OAuth key permissions (passport:install creates them as root)
+        echo_info "Fixing OAuth key permissions..."
+        docker compose -f "$COMPOSE_FILE" exec app chown serviceuser:serviceuser /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
+        docker compose -f "$COMPOSE_FILE" exec app chmod 600 /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
 
-    echo_info "Generating encryption key..."
-    # Check if encryption keys already exist by looking for ENCRYPTION_KEY in .env
-    if docker compose -f "$COMPOSE_FILE" exec -T app grep -q "^ENCRYPTION_KEY=" .env 2>/dev/null; then
-        echo_info "Encryption keys already exist, skipping..."
-    else
+        echo_info "Generating encryption key..."
         docker compose -f "$COMPOSE_FILE" exec -T app php artisan encrypt:generate
     fi
 
@@ -66,11 +66,11 @@ full_laravel_setup() {
     docker compose -f "$COMPOSE_FILE" exec app npm install --legacy-peer-deps
 
     echo_info "Building frontend assets..."
-    if docker compose -f "$COMPOSE_FILE" exec app npm run development; then
+    if docker compose -f "$COMPOSE_FILE" exec app npm run prod; then
         echo_info "Frontend assets built successfully"
     else
         echo_warn "Frontend build failed or completed with warnings"
-        echo_info "You can rebuild later with: docker compose exec app npm run development"
+        echo_info "You can rebuild later with: docker compose exec app npm run prod"
     fi
 
     echo_info "Full Laravel setup completed"
@@ -274,7 +274,7 @@ install_laravel_deps() {
         return 1
     fi
 
-    if ! docker compose -f "$COMPOSE_FILE" exec app composer install; then
+    if ! docker compose -f "$COMPOSE_FILE" exec app composer install --no-dev; then
         echo_error "Failed to install Laravel dependencies"
         return 1
     fi

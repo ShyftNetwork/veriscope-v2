@@ -11,11 +11,18 @@ source "${SCRIPT_DIR}/helpers.sh"
 # ============================================================================
 
 create_sealer_keypair() {
+    # Never replace a live trust anchor key: it cannot be recovered.
+    if grep -qE '^TRUST_ANCHOR_PK="?(0x)?[0-9a-fA-F]{64}' "$INSTALL_ROOT/veriscope_ta_node/.env" 2>/dev/null; then
+        echo_warn "Keeping the existing trust anchor key in veriscope_ta_node/.env"
+        echo_info "To replace it, back that file up, clear TRUST_ANCHOR_PK, and run this again."
+        return 0
+    fi
+
     echo_info "Generating new Ethereum keypair for Trust Anchor sealer..."
 
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
 
-    su $SERVICE_USER -c "npm install --legacy-peer-deps web3 dotenv"
+    su $SERVICE_USER -c "npm install --legacy-peer-deps"
     local OUTPUT=$(node -e 'require("./create-account").trustAnchorCreateAccount()')
     SEALERACCT=$(echo $OUTPUT | jq -r '.address')
     SEALERPK=$(echo $OUTPUT | jq -r '.privateKey');
@@ -23,7 +30,7 @@ create_sealer_keypair() {
     SEALERPK=${BASH_REMATCH[1]}
 
     # Generate webhook secret if not already set
-    local WEBHOOK_SECRET=$(generate_password 20)
+    local WEBHOOK_SECRET=$(generate_password 64)
 
     local ENVDEST=.env
     portable_sed "s#TRUST_ANCHOR_ACCOUNT=.*#TRUST_ANCHOR_ACCOUNT=$SEALERACCT#g" $ENVDEST
@@ -37,8 +44,7 @@ create_sealer_keypair() {
     popd >/dev/null
 
     echo_info "Sealer account: $SEALERACCT"
-    echo_warn "Sealer private key: $SEALERPK"
-    echo_warn "IMPORTANT: Save this private key securely!"
+    echo_warn "The private key is in $INSTALL_ROOT/veriscope_ta_node/.env. Back that file up securely!"
 
     return 0
 }
@@ -50,7 +56,7 @@ create_sealer_keypair() {
 regenerate_webhook_secret() {
     echo_info "Generating new webhook shared secret..."
 
-    SHARED_SECRET=$(generate_password 20)
+    SHARED_SECRET=$(generate_password 64)
 
     local ENVDEST=$INSTALL_ROOT/veriscope_ta_dashboard/.env
     portable_sed "s#WEBHOOK_CLIENT_SECRET=.*#WEBHOOK_CLIENT_SECRET=$SHARED_SECRET#g" $ENVDEST
@@ -61,7 +67,7 @@ regenerate_webhook_secret() {
     systemctl restart ta-node-1 || true
     systemctl restart ta || true
 
-    echo_info "Webhook secret regenerated: $SHARED_SECRET"
+    echo_info "Webhook secret regenerated"
     return 0
 }
 

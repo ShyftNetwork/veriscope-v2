@@ -103,7 +103,7 @@ services:
       - NETHERMIND_JSONRPCCONFIG_ENABLED=true
       - NETHERMIND_JSONRPCCONFIG_HOST=0.0.0.0
       - NETHERMIND_JSONRPCCONFIG_PORT=8545
-      - NETHERMIND_JSONRPCCONFIG_ENABLEDMODULES=[Eth,Parity,Subscribe,Trace,TxPool,Web3,Personal,Proof,Net,Health,Rpc,Admin]
+      - NETHERMIND_JSONRPCCONFIG_ENABLEDMODULES=[Eth,Parity,Subscribe,Trace,TxPool,Web3,Proof,Net,Health,Rpc,Admin]
       # Transaction lookup index - 0 means keep index for ALL blocks (required for eth_getTransactionReceipt by hash)
       - NETHERMIND_RECEIPTCONFIG_TXLOOKUPLIMIT=0
       # Fix receipts - downloads missing receipts from network (enable after deleting receipts folder)

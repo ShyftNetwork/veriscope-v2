@@ -119,7 +119,7 @@
 
         - name: Update composer - Install Redis Bloom Filter
           ansible.builtin.command:
-            cmd: composer update
+            cmd: composer install --no-dev
             chdir: "{{ dashboard_root }}"
           become_user: "{{ service_user }}"
 

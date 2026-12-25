@@ -84,9 +84,9 @@ install_or_update_nethermind() {
             },
             "JsonRpc": {
                 "Enabled": true,
-                "Host": "0.0.0.0",
+                "Host": "127.0.0.1",
                 "Port": 8545,
-                "EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Personal", "Proof", "Net", "Health", "Rpc"]
+                "EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Proof", "Net", "Health", "Rpc"]
             },
             "Sync": {
                 "DownloadBodiesInFastSync": true,

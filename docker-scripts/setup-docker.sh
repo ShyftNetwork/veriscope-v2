@@ -828,6 +828,9 @@ else
             # Run full installation in CLI mode
             perform_full_install "false"
             ;;
+        upgrade)
+            upgrade_services
+            ;;
         backup)
             backup_database
             ;;
@@ -847,6 +850,7 @@ else
             echo "  check                      - Check Docker requirements"
             echo "  preflight                  - Run pre-flight system checks (ports, disk, network)"
             echo "  build                      - Build Docker images"
+            echo "  upgrade                    - Upgrade an existing install to this version of the code"
             echo "  start                      - Start all services"
             echo "  stop                       - Stop all services"
             echo "  restart                    - Restart all services"

@@ -59,10 +59,14 @@ docker compose up -d
 docker compose logs -f app
 docker compose logs -f ta-node
 
-# After code changes: rebuild and restart
+# After changes to the TA node: rebuild and restart
 docker compose build
 docker compose up -d
 ```
+
+Dashboard code is kept in the `app_data` volume, so rebuilding does not replace it.
+To upgrade an existing install, run `./docker-scripts/setup-docker.sh upgrade` and
+follow the [upgrade manual](../UPGRADE.md).
 
 **Switching networks:**
 ```bash

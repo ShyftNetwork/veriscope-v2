@@ -7,6 +7,8 @@ User={{ service_user }}
 Group=www-data
 UMask=0002
 WorkingDirectory=/opt/veriscope/veriscope_ta_node/
+# The signing API is only used from this host
+Environment=HTTP_API_HOST=127.0.0.1
 ExecStart=/usr/bin/node http-api.js
 Restart=on-failure
 LimitNOFILE=1000000

@@ -205,7 +205,7 @@ LOG_LEVEL=error" "$laravel_env"
     echo_info "PostgreSQL Docker Compose environment variables configured in .env:"
     echo_info "  POSTGRES_DB=$pgdb"
     echo_info "  POSTGRES_USER=$pguser"
-    echo_info "  POSTGRES_PASSWORD=$pgpass"
+    echo_info "  POSTGRES_PASSWORD=(saved in .env)"
     echo_warn "These environment variables are used by Docker Compose services"
     echo_warn "Store these credentials securely!"
 }

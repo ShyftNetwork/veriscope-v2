@@ -36,6 +36,63 @@ build_images() {
     echo_info "Docker images built successfully"
 }
 
+# Upgrade an existing install to the code in this checkout.
+# Rebuilding is not enough: the dashboard runs from the app_data volume, which
+# keeps the old code. This replaces that code and keeps storage/ and .env.
+# Returns: 0 on success, 1 on failure
+upgrade_services() {
+    local container volume image
+
+    if ! docker compose -f "$COMPOSE_FILE" exec -T app test -f /var/www/html/artisan; then
+        echo_error "The app container must be running. Start it first: $0 start"
+        return 1
+    fi
+
+    echo_info "Backing up the database..."
+    if ! backup_database; then
+        echo_error "Backup failed. Nothing was changed."
+        return 1
+    fi
+
+    build_images || return 1
+
+    echo_info "Replacing the dashboard code..."
+    docker compose -f "$COMPOSE_FILE" stop nginx app || return 1
+    docker compose -f "$COMPOSE_FILE" create app || return 1
+
+    container=$(docker compose -f "$COMPOSE_FILE" ps -aq app)
+    volume=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}')
+    image=$(docker inspect "$container" --format '{{.Image}}')
+    if [ -z "$volume" ] || [ -z "$image" ]; then
+        echo_error "Could not find the dashboard volume or image. The old code is unchanged."
+        return 1
+    fi
+
+    if ! docker run --rm -u 0 --entrypoint sh -v "$volume":/live "$image" -c '
+        set -e
+        cd /var/www/html
+        test -f artisan
+        test -d /live/storage
+        # Passport publishes its migrations into the volume; they are not in the image
+        mkdir -p /tmp/keep
+        cp -a /live/database/migrations/*_create_oauth_*.php /tmp/keep/ 2>/dev/null || true
+        find /live -mindepth 1 -maxdepth 1 ! -name storage ! -name .env -exec rm -rf {} +
+        for item in $(ls -A); do
+            case "$item" in storage|.env) ;; *) cp -a "$item" /live/ ;; esac
+        done
+        cp -a /tmp/keep/. /live/database/migrations/
+    '; then
+        echo_error "Replacing the code failed. The dashboard is stopped. Fix the problem and run the upgrade again."
+        return 1
+    fi
+
+    start_services || return 1
+    wait_for_app_ready 120 || return 1
+    run_migrations || return 1
+    clear_cache || return 1
+    echo_info "Upgrade completed"
+}
+
 # ============================================================================
 # SERVICE LIFECYCLE
 # ============================================================================
