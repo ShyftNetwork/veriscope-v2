@@ -123,6 +123,7 @@ Package: *
 Pin: release a=${codename}-proposed
 Pin-Priority: 100
 EOF_PIN
+	fix_apt_sources
 	apt-get -y update
 	before=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort -V | tail -n1)
 	DEBIAN_FRONTEND=noninteractive apt-get -y -t "${codename}-proposed" install "$meta" "$headers" || return 1
@@ -153,7 +154,7 @@ upgrade_system() {
 	kernel_before=$(uname -r)
 	echo_info "Upgrading system packages (running kernel: ${kernel_before})..."
 
-	disable_dead_nginx_source
+	fix_apt_sources
 	apt-get -y update
 	DEBIAN_FRONTEND=noninteractive apt-get -y \
 		-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \

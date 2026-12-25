@@ -51,8 +51,8 @@
       '7.0': 43     # resolute GA
   tasks:
 
-    - name: Disable the removed nginx apt source
-      ansible.builtin.import_tasks: ../tasks/disable-dead-nginx-source.yaml
+    - name: Fix outdated apt sources
+      ansible.builtin.import_tasks: ../tasks/fix-apt-sources.yaml
 
     - name: Record running kernel before upgrade - Upgrade System
       ansible.builtin.set_fact:

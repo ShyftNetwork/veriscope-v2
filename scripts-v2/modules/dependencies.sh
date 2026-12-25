@@ -12,7 +12,7 @@ source "${SCRIPT_DIR}/helpers.sh"
 
 refresh_dependencies() {
 	echo_info "Updating system dependencies..."
-	disable_dead_nginx_source
+	fix_apt_sources
 	apt-get -y update
 	apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
 
@@ -118,7 +118,7 @@ upgrade_php() {
 		return 1
 	fi
 
-	disable_dead_nginx_source
+	fix_apt_sources
 	apt-get -y update
 
 	# Only upgrade packages that are already installed; never pull in new ones.

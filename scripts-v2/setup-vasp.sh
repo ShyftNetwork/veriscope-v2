@@ -165,7 +165,7 @@ full_install() {
 	echo_info "Starting full installation..."
 
 	# The preflight checks need jq, which a new server does not have yet
-	command -v jq >/dev/null 2>&1 || { apt-get update && apt-get install -y jq; }
+	command -v jq >/dev/null 2>&1 || { fix_apt_sources; apt-get update && apt-get install -y jq; }
 	preflight_checks
 
 	# Installation steps

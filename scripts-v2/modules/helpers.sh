@@ -81,12 +81,14 @@ redis_cli() {
 
 # ppa:ondrej/nginx was removed from Launchpad. A server that still lists it gets an error
 # from every apt update, so set the entry aside (apt ignores *.disabled).
-disable_dead_nginx_source() {
+fix_apt_sources() {
 	local file
 	for file in $(grep -ls 'ondrej/nginx' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null); do
 		echo_info "Disabling the removed nginx source $file"
 		mv "$file" "$file.disabled"
 	done
+	# Redis revoked its old signing key in December 2026
+	bash "$INSTALL_ROOT/scripts/update-redis-key.sh"
 }
 
 # Generic dotted version compare (alias of php_version_ge, kept for readability)

@@ -17,3 +17,12 @@
   loop_control:
     label: "{{ item.path }}"
   become: true
+
+# Redis revoked its old signing key in December 2026
+- name: Replace the revoked Redis signing key
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../../../scripts/update-redis-key.sh {{ redis_key_mode | default('') }}"
+    executable: /bin/bash
+  register: redis_key
+  changed_when: "'Redis' in redis_key.stdout"
+  become: true

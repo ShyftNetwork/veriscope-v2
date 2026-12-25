@@ -292,17 +292,9 @@ install_redis() {
     local ubuntu_codename
     ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "jammy")
 
-    # Repository (same key/repo as before; the package name changes)
-    if [ ! -s /usr/share/keyrings/redis-archive-keyring.gpg ]; then
-        if ! curl -fsSL https://packages.redis.io/gpg -o /tmp/redis-key.asc; then
-            echo_error "Could not download the key of packages.redis.io. Try again later."
-            return 1
-        fi
-        gpg --batch --yes --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg /tmp/redis-key.asc
-        chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
-    fi
+    bash "$INSTALL_ROOT/scripts/update-redis-key.sh" install || return 1
     echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${ubuntu_codename} main" > /etc/apt/sources.list.d/redis.list
-    disable_dead_nginx_source
+    fix_apt_sources
     apt-get update
 
     # Migrate away from Redis Stack if it is installed: keep its dump so bloom

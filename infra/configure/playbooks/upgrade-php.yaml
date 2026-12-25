@@ -21,8 +21,8 @@
     php_min_version: '8.4.27'
   tasks:
 
-    - name: Disable the removed nginx apt source
-      ansible.builtin.import_tasks: ../tasks/disable-dead-nginx-source.yaml
+    - name: Fix outdated apt sources
+      ansible.builtin.import_tasks: ../tasks/fix-apt-sources.yaml
 
     - name: Ensure PHP apt repository is present - Upgrade PHP
       ansible.builtin.apt_repository:
