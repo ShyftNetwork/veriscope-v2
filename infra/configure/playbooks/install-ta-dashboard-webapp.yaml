@@ -107,6 +107,15 @@
         group: "{{ service_user }}"
       when: operation in ['install', 'update']
 
+    - name: Keep the passwords private - Install TA Dashboard app
+      ansible.builtin.file:
+        path: "{{ dashboard_config_path }}"
+        owner: "{{ service_user }}"
+        group: www-data
+        mode: '0640'
+      become: true
+      when: operation in ['install', 'update']
+
     # su $SERVICE_USER -c "npm install"
     - name: Install node.js deps of TA Dashboard app (npm install)
       community.general.npm:
@@ -150,15 +159,24 @@
     # su $SERVICE_USER -c "php artisan passportenv:link"
     # # ONLY ONCE. SHOULD not run on update
     - name: Deploy Trust Anchor dashboard app
+      # passport:install asks before it creates its tables in production, so create them first
       shell: |
+        set -e
         php artisan db:seed --force
         php artisan key:generate --force
-        php artisan passport:install
+        php artisan vendor:publish --tag=passport-migrations
+        php artisan migrate --force
+        php artisan passport:install --no-interaction
         php artisan encrypt:generate
         php artisan passportenv:link
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
+      when: operation == 'install'
+
+    # The keys made above belong to the service user only, and PHP has to read them
+    - name: Set TA dashboard dir perms for the new keys - Install TA Dashboard app
+      ansible.builtin.import_tasks: ../tasks/set-ta-dashboard-dir-perms.yaml
       when: operation == 'install'
 
     # if ! test -s "/etc/systemd/system/ta.service"; then
@@ -182,12 +200,21 @@
         - ta
       when: operation == 'install'
 
+    # Browsers reach it through nginx. upgrade-veriscope.yaml restarts it at the end.
+    - name: Make the websocket server listen on this server only
+      ansible.builtin.replace:
+        path: /etc/systemd/system/ta-wss.service
+        regexp: 'websockets:serve *$'
+        replace: 'websockets:serve --host=127.0.0.1'
+      become: true
+      when: operation == 'update'
+
     # systemctl daemon-reload
     - name: Force systemd to reload configs - Install TA Dashboard app
       ansible.builtin.systemd:
         daemon_reload: true
       become: true
-      when: operation == 'install'
+      when: operation in ['install', 'update']
 
     # echo "Restarting PHP-based services..."
     # systemctl enable ta-schedule

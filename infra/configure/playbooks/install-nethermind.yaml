@@ -12,6 +12,11 @@
     nm_db_backup_archive_url: "{{ network_facts[veriscope_target]['nm_db_backup_bucket_url'] }}/v{{ target_nethermind_version }}/{{ veriscope_target }}.tar.gz"
   tasks:
 
+    - name: Check that the dashboard servers are known
+      ansible.builtin.assert:
+        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and nethermind_rpc_clients | length == groups['web'] | length)
+        fail_msg: Set private_ip for each host in the web group. The firewall lets only those addresses use Nethermind's RPC port.
+
     - name: Check inputs - Install nethermind
       ansible.builtin.assert:
         that:
@@ -33,7 +38,6 @@
           - libsnappy-dev
           - libc6-dev
           - libc6
-          - node-ws
           - vim
           - unzip
           - jq
@@ -42,6 +46,21 @@
           - python3-setuptools
         state: present
         update_cache: true
+
+    # A server that also runs the dashboard has wscat from npm. Ubuntu's node-ws package
+    # conflicts with its Node.js.
+    - name: Look for wscat - Install Nethermind
+      ansible.builtin.shell: command -v wscat
+      register: wscat_present
+      changed_when: false
+      failed_when: false
+
+    - name: Install wscat - Install Nethermind
+      ansible.builtin.apt:
+        name: node-ws
+        state: present
+      become: true
+      when: wscat_present.rc != 0
 
     - name: Ensure python requirements are installed for AWS services - Install Nethermind
       ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml

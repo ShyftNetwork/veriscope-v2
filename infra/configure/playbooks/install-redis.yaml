@@ -26,8 +26,13 @@
 
     - name: Add Redis GPG key - Install Redis
       ansible.builtin.shell:
-        cmd: curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg && chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
-        creates: /usr/share/keyrings/redis-archive-keyring.gpg
+        cmd: |
+          set -e
+          key=/usr/share/keyrings/redis-archive-keyring.gpg
+          if [ -s "$key" ]; then exit 0; fi
+          curl -fsSL https://packages.redis.io/gpg -o /tmp/redis-key.asc
+          gpg --batch --yes --dearmor -o "$key" /tmp/redis-key.asc
+          chmod 644 "$key"
 
     - name: Add Redis repository - Install Redis
       ansible.builtin.apt_repository:
@@ -182,7 +187,7 @@
       failed_when: "'PONG' not in redis_ping.stdout"
 
     - name: Verify bloom module - Install Redis
-      ansible.builtin.shell: redis-cli MODULE LIST | grep -q '"bf"'
+      ansible.builtin.shell: redis-cli MODULE LIST | grep -qx bf
       environment:
         REDISCLI_AUTH: "{{ redis_password }}"
       register: bloom_check

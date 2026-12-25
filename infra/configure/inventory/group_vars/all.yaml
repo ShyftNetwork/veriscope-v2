@@ -46,6 +46,13 @@ nm_root: /opt/nm
 nm_config_dest_path: "{{ nm_root }}/config.cfg"
 target_nethermind_version: 1.39.3
 nethermind_rpc: http://localhost:8545
+# Nethermind's RPC port (8545) has admin methods and no login. If the dashboard runs on the
+# same server, it listens on 127.0.0.1 only. If not, a firewall rule on the Nethermind server
+# lets in only the addresses in nethermind_rpc_clients.
+nethermind_is_local: "{{ inventory_hostname in groups['web'] | default([]) and
+  nm_host | default('') in ['localhost', '127.0.0.1', inventory_hostname, ansible_host | default(''), private_ip | default('')] }}"
+nethermind_rpc_host: "{{ '127.0.0.1' if nethermind_is_local | bool else '0.0.0.0' }}"
+nethermind_rpc_clients: "{{ groups['web'] | default([]) | map('extract', hostvars) | selectattr('private_ip', 'defined') | map(attribute='private_ip') | list }}"
 network_facts:
   veriscope_testnet:
     ethstats_get_enodes: "wss://fedstats.veriscope.network/primus/?_primuscb=1627594389337-0"

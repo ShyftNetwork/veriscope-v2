@@ -34,3 +34,11 @@
       ansible.builtin.command: php artisan createuser:admin {{ admin_firstname }} {{ admin_lastname }} {{ admin_email }} {{ admin_pwd }}
       args:
         chdir: "{{ dashboard_root }}"
+      register: create_admin
+      failed_when: false
+      no_log: true # contains the password
+
+    - name: Check that the admin user was created
+      ansible.builtin.fail:
+        msg: "{{ create_admin.stdout }} {{ create_admin.stderr }}"
+      when: create_admin.rc != 0

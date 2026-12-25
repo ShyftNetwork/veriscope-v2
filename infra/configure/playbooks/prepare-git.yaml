@@ -58,6 +58,20 @@
         pip_packages: 
           - requests
 
+    # Installing again would delete the keys that existing data is encrypted with
+    - name: Look for an existing install
+      ansible.builtin.stat:
+        path: "{{ install_root }}/veriscope_ta_dashboard/storage/app/eloquent_encryption"
+      register: existing_install
+      when: operation == 'install'
+
+    - name: Stop if there is an existing install
+      ansible.builtin.fail:
+        msg: >-
+          Veriscope is already installed in {{ install_root }}. Installing again deletes its keys.
+          To upgrade it, run upgrade-veriscope.yaml. To delete it and start over, add -e allow_reinstall=true
+      when: operation == 'install' and existing_install.stat.exists and not (allow_reinstall | default(false) | bool)
+
     - name: Delete any pre-existing dirs
       ansible.builtin.file:
         path: "{{ item }}"

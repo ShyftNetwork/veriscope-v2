@@ -12,6 +12,11 @@
     nm_db_backup_archive_url: "{{ network_facts[veriscope_target]['nm_db_backup_bucket_url'] }}/{{ nm_db_backup_archive_s3_key }}"
   tasks:
 
+    - name: Check that the dashboard servers are known
+      ansible.builtin.assert:
+        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and nethermind_rpc_clients | length == groups['web'] | length)
+        fail_msg: Set private_ip for each host in the web group. The firewall lets only those addresses use Nethermind's RPC port.
+
     - name: Check inputs - Upgrade Nethermind
       ansible.builtin.assert:
         that:

@@ -3,7 +3,7 @@
   ansible.builtin.replace:
     path: "{{ dashboard_config_path }}"
     regexp: '^(DB_HOST=)(.*)$'
-    replace: '\1{{ pgsql_cltr_host }}'
+    replace: '\g<1>{{ pgsql_cltr_host }}'
 
 - name: Set DB PORT in TA Dashboard app config file
   ansible.builtin.replace:
@@ -15,16 +15,16 @@
   ansible.builtin.replace:
     path: "{{ dashboard_config_path }}"
     regexp: '^(DB_DATABASE=)(.*)$'
-    replace: '\1{{ ta_db_name }}'
+    replace: '\g<1>{{ ta_db_name }}'
 
 - name: Set DB USERNAME in TA Dashboard app config file
   ansible.builtin.replace:
     path: "{{ dashboard_config_path }}"
     regexp: '^(DB_USERNAME=)(.*)$'
-    replace: '\1{{ ta_db_user }}'
+    replace: '\g<1>{{ ta_db_user }}'
 
 - name: Set DB PASSWORD in TA Dashboard app config file
   ansible.builtin.replace:
     path: "{{ dashboard_config_path }}"
     regexp: '^(DB_PASSWORD=)(.*)$'
-    replace: '\1{{ ta_db_userpwd }}'
+    replace: '\g<1>{{ ta_db_userpwd }}'
