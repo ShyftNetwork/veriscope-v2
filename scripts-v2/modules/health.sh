@@ -64,7 +64,7 @@ health_check() {
         fi
 
         # Check bloom filter module
-        if redis_cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+        if redis_cli MODULE LIST 2>/dev/null | grep -qx bf; then
             echo_info "✓ Bloom filter module is loaded"
         else
             echo_warn "⚠ Bloom filter module not detected"

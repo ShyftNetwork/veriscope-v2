@@ -68,7 +68,10 @@ full_laravel_setup() {
     else
         su $SERVICE_USER -c "php artisan db:seed --force"
         su $SERVICE_USER -c "php artisan key:generate --force"
-        su $SERVICE_USER -c "php artisan passport:install"
+        # passport:install asks before it creates its tables in production, and "No" is the default
+        su $SERVICE_USER -c "php artisan vendor:publish --tag=passport-migrations"
+        su $SERVICE_USER -c "php artisan migrate --force"
+        su $SERVICE_USER -c "php artisan passport:install --no-interaction"
         su $SERVICE_USER -c "php artisan encrypt:generate"
         su $SERVICE_USER -c "php artisan passportenv:link"
     fi
@@ -76,6 +79,9 @@ full_laravel_setup() {
     chgrp -R www-data ./
     chmod -R 0770 ./storage
     chmod -R g+s ./
+    # The signing key and passwords: only for the services and PHP
+    chown $SERVICE_USER:www-data .env ../veriscope_ta_node/.env
+    chmod 640 .env ../veriscope_ta_node/.env
 
     popd >/dev/null
 
@@ -89,6 +95,8 @@ full_laravel_setup() {
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-wss.service
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta.service
     fi
+    # Older installs listened on all addresses. Browsers reach it through nginx.
+    portable_sed 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
 
     systemctl daemon-reload
 
@@ -107,7 +115,7 @@ install_or_update_laravel() {
 run_migrations() {
     echo_info "Running Laravel migrations..."
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-    su $SERVICE_USER -c "php artisan migrate"
+    su $SERVICE_USER -c "php artisan migrate --force"
     popd >/dev/null
     echo_info "Migrations completed"
     return 0
@@ -172,7 +180,7 @@ install_horizon() {
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
     su $SERVICE_USER -c "composer install --no-dev"
     su $SERVICE_USER -c "php artisan horizon:install"
-    su $SERVICE_USER -c "php artisan migrate"
+    su $SERVICE_USER -c "php artisan migrate --force"
     popd >/dev/null
 
     if ! test -s "/etc/systemd/system/horizon.service"; then
@@ -285,8 +293,12 @@ install_redis() {
     ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "jammy")
 
     # Repository (same key/repo as before; the package name changes)
-    if [ ! -f /usr/share/keyrings/redis-archive-keyring.gpg ]; then
-        curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+    if [ ! -s /usr/share/keyrings/redis-archive-keyring.gpg ]; then
+        if ! curl -fsSL https://packages.redis.io/gpg -o /tmp/redis-key.asc; then
+            echo_error "Could not download the key of packages.redis.io. Try again later."
+            return 1
+        fi
+        gpg --batch --yes --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg /tmp/redis-key.asc
         chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
     fi
     echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${ubuntu_codename} main" > /etc/apt/sources.list.d/redis.list
@@ -362,7 +374,7 @@ install_redis() {
         echo_error "Redis did not respond to an authenticated PING"
         return 1
     fi
-    if redis_cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+    if redis_cli MODULE LIST 2>/dev/null | grep -qx bf; then
         echo_info "✓ Bloom filter module (bf) available"
     else
         echo_warn "⚠ Bloom filter module not reported by MODULE LIST; check that the 'redis' package from packages.redis.io was installed"
@@ -379,7 +391,7 @@ install_redis_bloom() {
     echo_info "Configuring bloom filter support..."
 
     # Verify Redis 8 is installed with the bloom module built in
-    if redis_cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+    if redis_cli MODULE LIST 2>/dev/null | grep -qx bf; then
         echo_info "✓ Bloom filter module is loaded and ready"
     else
         echo_warn "Bloom filter module not detected"

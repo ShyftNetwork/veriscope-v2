@@ -88,6 +88,10 @@ class CreateUserAdmin extends Command
         $validate = $this->validateInput($rules, $value);
 
         if ($validate !== true) {
+            // Asking again only helps when the value was typed in
+            if ($this->argument($rules[0])) {
+                $this->fail($validate);
+            }
             $this->warn($validate);
             $value = $this->validate_cmd_input($method, $rules);
         }

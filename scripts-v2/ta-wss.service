@@ -7,7 +7,8 @@ User=shyft
 Group=www-data
 UMask=0002
 WorkingDirectory=/opt/veriscope/veriscope_ta_dashboard/
-ExecStart=/usr/bin/php artisan websockets:serve
+# Browsers reach it through nginx
+ExecStart=/usr/bin/php artisan websockets:serve --host=127.0.0.1
 Restart=on-failure
 LimitNOFILE=1000000
 

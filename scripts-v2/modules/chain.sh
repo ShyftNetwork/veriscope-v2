@@ -143,16 +143,7 @@ install_or_update_nethermind() {
 # ============================================================================
 
 refresh_static_nodes() {
-    local delete_data="${1:-false}"
-
     echo_info "Refreshing static nodes from ethstats..."
-
-    # Delete Nethermind database if requested (used in full_install)
-    if [ "$delete_data" = "true" ]; then
-        echo_info "Stopping Nethermind and deleting database..."
-        systemctl stop nethermind 2>/dev/null || true
-        rm -rf /opt/nm/nethermind_db
-    fi
 
     local DEST=/opt/nm/static-nodes.json
     local TEMP_FILE=$(mktemp)
@@ -188,9 +179,13 @@ refresh_static_nodes() {
     echo
     echo_info "Querying local Nethermind for enode..."
 
-    local ENODE=`curl -s -X POST -d '{"jsonrpc":"2.0","id":1, "method":"admin_nodeInfo", "params":[]}' http://localhost:8545/ | jq '.result.enode'`
+    local ENODE=`curl -s -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1, "method":"admin_nodeInfo", "params":[]}' http://localhost:8545/ | jq '.result.enode // empty'`
     echo_info "This node's enode: $ENODE"
-    jq ".EthStats.Contact = $ENODE" $NETHERMIND_CFG | sponge $NETHERMIND_CFG
+    if [ -n "$ENODE" ]; then
+        jq ".EthStats.Contact = $ENODE" $NETHERMIND_CFG | sponge $NETHERMIND_CFG
+    else
+        echo_warn "Nethermind did not answer; its ethstats contact is unchanged"
+    fi
     echo_info "Clearing peer cache and restarting Nethermind..."
     rm /opt/nm/nethermind_db/vasp/discoveryNodes/SimpleFileDb.db 2>/dev/null || true
     rm /opt/nm/nethermind_db/vasp/peers/SimpleFileDb.db 2>/dev/null || true

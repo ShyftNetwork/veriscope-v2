@@ -423,7 +423,7 @@ function setup_nginx {
 
 		location ~ \.php$ {
 			fastcgi_split_path_info ^(.+\.php)(/.+)$;
-			fastcgi_pass unix:/var/run/php/php-fpm.sock;
+			fastcgi_pass unix:/run/php/php8.4-fpm.sock;
 			fastcgi_index index.php;
 			fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
 			include fastcgi_params;
@@ -514,7 +514,10 @@ function install_or_update_laravel {
 	else
 		su $SERVICE_USER -c "php artisan db:seed --force"
 		su $SERVICE_USER -c "php artisan key:generate --force"
-		su $SERVICE_USER -c "php artisan passport:install"
+		# passport:install asks before it creates its tables in production, and "No" is the default
+		su $SERVICE_USER -c "php artisan vendor:publish --tag=passport-migrations"
+		su $SERVICE_USER -c "php artisan migrate --force"
+		su $SERVICE_USER -c "php artisan passport:install --no-interaction"
 		su $SERVICE_USER -c "php artisan encrypt:generate"
 		su $SERVICE_USER -c "php artisan passportenv:link"
 	fi
@@ -522,6 +525,9 @@ function install_or_update_laravel {
 	chgrp -R www-data ./
 	chmod -R 0770 ./storage
 	chmod -R g+s ./
+	# The signing key and passwords: only for the services and PHP
+	chown $SERVICE_USER:www-data .env ../veriscope_ta_node/.env
+	chmod 640 .env ../veriscope_ta_node/.env
 
 	popd >/dev/null
 
@@ -535,6 +541,8 @@ function install_or_update_laravel {
 		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-wss.service
 		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta.service
 	fi
+	# Older installs listened on all addresses. Browsers reach it through nginx.
+	sed -i 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
 
 
 	systemctl daemon-reload
@@ -575,9 +583,13 @@ function refresh_static_nodes() {
 	echo
 	echo "Cycling nethermind to obtain enode..."
 
-	ENODE=`curl -s -X POST -d '{"jsonrpc":"2.0","id":1, "method":"admin_nodeInfo", "params":[]}' http://localhost:8545/ | jq '.result.enode'`
+	ENODE=`curl -s -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1, "method":"admin_nodeInfo", "params":[]}' http://localhost:8545/ | jq '.result.enode // empty'`
 	echo "This enode: $ENODE . Updating ethstats setting..."
-	jq ".EthStats.Contact = $ENODE" $NETHERMIND_CFG | sponge $NETHERMIND_CFG
+	if [ -n "$ENODE" ]; then
+		jq ".EthStats.Contact = $ENODE" $NETHERMIND_CFG | sponge $NETHERMIND_CFG
+	else
+		echo "Nethermind did not answer; its ethstats contact is unchanged"
+	fi
 
 	rm /opt/nm/nethermind_db/vasp/discoveryNodes/SimpleFileDb.db
 	rm /opt/nm/nethermind_db/vasp/peers/SimpleFileDb.db
@@ -613,7 +625,7 @@ function install_horizon() {
 	# ONLY ONCE.
 	su $SERVICE_USER -c "php artisan horizon:install"
 	# ONLY ONCE.
-	su $SERVICE_USER -c "php artisan migrate"
+	su $SERVICE_USER -c "php artisan migrate --force"
 	popd >/dev/null
 
 	pushd >/dev/null $INSTALL_ROOT/
@@ -691,6 +703,7 @@ function menu() {
 16) Install Address Proofs
 17) Install Redis Bloom Filter module
 i) Install Everything
+v) Upgrade this node, or move it to a new server
 p) show daemon status
 w) restart all services
 r) reboot
@@ -717,6 +730,7 @@ Choose what to do: "
 		16) install_addressproof; menu ;;
 		17) install_redis_bloom; menu ;;
 		"i") refresh_dependencies ; install_or_update_nethermind ; create_postgres_trustanchor_db  ; install_redis ; setup_or_renew_ssl ; setup_nginx ; install_or_update_nodejs ; install_or_update_laravel ; install_horizon ; install_redis_bloom ; refresh_static_nodes; menu ;;
+		"v") "$INSTALL_ROOT/scripts/upgrade-or-move.sh" || true ; menu ;;
 		"p") daemon_status ; menu ;;
 		"w") restart_all_services ; menu ;;
 		"q") exit 0; ;;

@@ -164,7 +164,8 @@ echo_info "Network: $VERISCOPE_TARGET"
 full_install() {
 	echo_info "Starting full installation..."
 
-	# Run preflight checks
+	# The preflight checks need jq, which a new server does not have yet
+	command -v jq >/dev/null 2>&1 || { apt-get update && apt-get install -y jq; }
 	preflight_checks
 
 	# Installation steps
@@ -180,7 +181,7 @@ full_install() {
 	full_laravel_setup
 	install_horizon
 	install_redis_bloom
-	refresh_static_nodes true
+	refresh_static_nodes || echo_warn "Static nodes were not refreshed. Run option 15 later."
 
 	echo_info "Full installation completed!"
 	echo ""
@@ -227,6 +228,7 @@ menu() {
 	echo "  19) Upgrade OS/kernel (security patches, reboots if needed)"
 	echo "  19p) Upgrade OS/kernel + install CVE-2026-98432 kernel from -proposed"
 	echo "  i) Full Install (all of the above)"
+	echo "  v) Upgrade this node, or move it to a new server"
 	echo ""
 	echo "Service Management:"
 	echo "  s) Show service status"
@@ -268,6 +270,9 @@ menu() {
 	echo
 
 	case $choice in
+		v)
+			"$INSTALL_ROOT/scripts/upgrade-or-move.sh" || true
+			;;
 		1)
 			preflight_checks
 			;;
