@@ -27,3 +27,5 @@ veriscope_ta_dashboard/.env
 backups/*CODE_QUALITY.md
 docker-scripts/CODE_QUALITY.md
 DOCKER.md
+
+.DS_Store
