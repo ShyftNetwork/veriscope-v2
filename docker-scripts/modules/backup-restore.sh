@@ -2,10 +2,12 @@
 # Backup and Restore utilities for Veriscope Docker deployment
 
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-BACKUP_DIR="${BACKUP_DIR:-./backups}"
+# Backups hold the database and the .env files with the keys
+umask 077
+BACKUP_DIR="${BACKUP_DIR:-docker-scripts/backups}"
 mkdir -p "$BACKUP_DIR"
 
 # Colors
@@ -192,10 +194,8 @@ validate_backup_path() {
 
 # Load database credentials from .env
 load_db_credentials() {
-    if [ -f ".env" ]; then
-        source .env
-    fi
-
+    POSTGRES_USER="${POSTGRES_USER:-$(sed -n 's/^POSTGRES_USER=//p' .env 2>/dev/null | tail -1 | tr -d "\"'\r")}"
+    POSTGRES_DB="${POSTGRES_DB:-$(sed -n 's/^POSTGRES_DB=//p' .env 2>/dev/null | tail -1 | tr -d "\"'\r")}"
     POSTGRES_USER="${POSTGRES_USER:-trustanchor}"
     POSTGRES_DB="${POSTGRES_DB:-trustanchor}"
 }

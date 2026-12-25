@@ -315,7 +315,7 @@ This is the **primary orchestrator** that automatically loads all modules from `
 ./docker-scripts/modules/backup-restore.sh list
 
 # Restore database
-./docker-scripts/modules/backup-restore.sh restore-db ./backups/postgres-20231210-120000.sql.gz
+./docker-scripts/modules/backup-restore.sh restore-db docker-scripts/backups/postgres-20231210-120000.sql.gz
 
 # Clean old backups (older than 30 days)
 ./docker-scripts/modules/backup-restore.sh clean 30
@@ -1060,7 +1060,7 @@ docker compose -f docker-compose.yml ps
 All scripts respect these environment variables:
 
 - `COMPOSE_FILE` - Docker Compose file to use (default: `docker-compose.yml`)
-- `BACKUP_DIR` - Directory for backups (default: `./backups`)
+- `BACKUP_DIR` - Directory for backups (default: `docker-scripts/backups`)
 - `VERISCOPE_TARGET` - Target blockchain network (`veriscope_testnet`, `fed_testnet`, `fed_mainnet`)
 - `VERISCOPE_COMMON_NAME` - Organization name for ethstats display
 - `NETHERMIND_ETHSTATS_SERVER` - Ethstats server URL (auto-configured by `setup-chain`)

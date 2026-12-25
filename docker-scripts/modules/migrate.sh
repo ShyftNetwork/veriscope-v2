@@ -7,6 +7,8 @@
 
 # Left in place until all data is loaded, so a failed import can simply be run again
 IMPORT_MARKER=".import-incomplete"
+# This server waits for an import
+PREPARED_MARKER=".import-prepared"
 
 # Write KEY=value to a .env file, whatever characters the value contains
 set_env_value() {
@@ -27,7 +29,7 @@ read_env_value() {
 
 # Refuse to touch a server that already holds a dashboard or a database
 require_empty_server() {
-    local project volume found=""
+    local project volume tries found=""
     project=$(get_project_name)
     for volume in app_data postgres17_data postgres_data redis_data; do
         if docker volume inspect "${project}_${volume}" >/dev/null 2>&1; then found="$found ${project}_${volume}"; fi
@@ -37,7 +39,21 @@ require_empty_server() {
     if [ -f "$IMPORT_MARKER" ]; then
         echo_info "Removing what an earlier import that failed left behind..."
         docker compose -f "$COMPOSE_FILE" rm -sf nginx app ta-node redis postgres >/dev/null 2>&1 || return 1
-        for volume in $found; do docker volume rm "$volume" >/dev/null || return 1; done
+        for volume in $found; do
+            # An interrupted import can leave a helper container behind
+            docker ps -aq --filter "volume=$volume" | xargs -r docker rm -f >/dev/null || return 1
+            # Docker can need a while to let go of a volume it was still filling
+            tries=0
+            until docker volume rm "$volume" >/dev/null 2>&1; do
+                tries=$((tries + 1))
+                if [ "$tries" -ge 60 ]; then
+                    echo_error "Docker still holds the volume $volume of the interrupted import."
+                    echo_error "Restart Docker (sudo systemctl restart docker), then run this again."
+                    return 1
+                fi
+                sleep 2
+            done
+        done
         return 0
     fi
 
@@ -65,6 +81,9 @@ prepare_server() {
     load_env_file .env || return 1
     generate_postgres_credentials || return 1
     generate_redis_credentials || return 1
+    # The old server still reports to the network stats page under this host name
+    configure_nethermind "$network" || return 1
+    set_env_value .env NETHERMIND_ETHSTATS_ENABLED false || return 1
     load_env_file .env || return 1
     build_images || return 1
 }
@@ -78,13 +97,16 @@ prepare_import() {
     check_host_dependencies || return 1
     check_docker || return 1
     require_empty_server || return 1
+    if docker volume inspect "$(get_project_name)_nethermind_data" >/dev/null 2>&1 \
+            && [ "$(read_env_value .env VERISCOPE_TARGET)" != "$1" ]; then
+        echo_error "This server already has chain data of another network: $(read_env_value .env VERISCOPE_TARGET)"
+        return 1
+    fi
     prepare_server "$1" "$2" || return 1
 
-    # The old server still reports to the network stats page under this host name
-    configure_nethermind "$1" || return 1
-    set_env_value .env NETHERMIND_ETHSTATS_ENABLED false || return 1
-    NETHERMIND_ETHSTATS_ENABLED=false docker compose -f "$COMPOSE_FILE" up -d nethermind || return 1
+    docker compose -f "$COMPOSE_FILE" up -d nethermind || return 1
 
+    touch "$PREPARED_MARKER" || return 1
     echo_info "Ready. The chain is syncing; the old server is not affected."
     echo_info "Follow it with: $0 chain-status"
     echo_info "When it is synced, run migrate-export.sh on the old server."
@@ -138,7 +160,8 @@ import_settings() {
 
     # The page scripts were built with these, so they stay as shipped
     cp "$dashboard" "$work/shipped.env" || return 1
-    cat "$work/dashboard.env" > "$dashboard" || return 1
+    # A connection URL would override the DB_ and REDIS_ values below
+    grep -vE '^(DATABASE_URL|REDIS_URL)=' "$work/dashboard.env" > "$dashboard" || return 1
     while IFS= read -r key; do
         set_env_value "$dashboard" "$key" "$(grep -E "^$key=" "$work/shipped.env" | tail -1 | cut -d= -f2-)" || return 1
     done < <(grep -oE '^(MIX_)?PUSHER_[A-Z_]*=' "$work/shipped.env" | tr -d '=' | sort -u)
@@ -232,7 +255,7 @@ import_files() {
         cp -a /tmp/in/storage/. storage/
         cp /tmp/in/migrations/*.php database/migrations/ 2>/dev/null || true
         chown -R serviceuser:1000 storage database/migrations
-        chmod 600 storage/oauth-*.key
+        chmod 600 storage/oauth-*.key 2>/dev/null || true
     ' < "$1/files.tar" || return 1
 
     if tar -tf "$1/files.tar" ./letsencrypt/live >/dev/null 2>&1; then
@@ -372,13 +395,16 @@ import_server() {
     fi
 
     touch "$IMPORT_MARKER" || return 1
+    # Interrupted: do not leave a second signing node running next to the old server
+    trap 'docker compose -f "$COMPOSE_FILE" stop nginx app ta-node >/dev/null 2>&1; exit 130' INT TERM HUP
     if ! load_import "$work" "$network" "$ethstats"; then
         docker compose -f "$COMPOSE_FILE" stop nginx app ta-node >/dev/null 2>&1 || true
         echo_error "The import failed. Fix the problem and run it again, or go back to the old"
         echo_error "server with: migrate-export.sh resume"
         return 1
     fi
-    rm -f "$IMPORT_MARKER"
+    rm -f "$IMPORT_MARKER" "$PREPARED_MARKER"
+    trap - INT TERM HUP
 
     echo_info "Checking the new server..."
     verify_import || status=1

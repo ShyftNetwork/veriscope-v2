@@ -38,4 +38,5 @@ DOCKER.md
 
 # Moving an install to a new server
 .import-incomplete
+.import-prepared
 veriscope-export-*.enc

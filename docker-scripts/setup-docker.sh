@@ -65,6 +65,7 @@ source "${MODULES_DIR}/chain.sh"
 source "${MODULES_DIR}/secrets.sh"
 source "${MODULES_DIR}/services.sh"
 source "${MODULES_DIR}/migrate.sh"
+source "${MODULES_DIR}/guide.sh"
 
 # ============================================================================
 # SCRIPT-SPECIFIC FUNCTIONS
@@ -196,7 +197,7 @@ install_redis_bloom() {
     echo "  - Query engine (search)"
     echo "  - Time series"
     echo ""
-    if docker compose -f "$COMPOSE_FILE" exec -T redis redis-cli MODULE LIST 2>/dev/null | grep -q '"bf"'; then
+    if docker compose -f "$COMPOSE_FILE" exec -T redis redis-cli MODULE LIST 2>/dev/null | tr -d '\r' | grep -qx bf; then
         echo_info "✓ bf module reported by the running Redis container"
     else
         echo_warn "Redis container not running or bf module not reported; start the stack and re-run health"
@@ -493,6 +494,7 @@ menu() {
     echo "  16) Regenerate webhook secret"
     echo "  17) Update chainspec from remote URL"
     echo "  i) Full Install (all of the above)"
+    echo "  w) Upgrade this node, or move a node to or from this server"
     echo ""
     echo "Service Management:"
     echo "  s) Show service status"
@@ -598,6 +600,10 @@ menu() {
             # Run full installation in interactive mode
             perform_full_install "true"
             ;;
+        w)
+            start_guide
+            if [ "$GUIDE_ACTION" != menu ]; then run_guide_action; fi
+            ;;
         s)
             show_status
             ;;
@@ -694,8 +700,9 @@ menu() {
 
 # Main execution
 if [ $# -eq 0 ]; then
-    # Interactive mode
-    menu
+    # Interactive mode. Piped input goes straight to the menu, as before
+    if [ -t 0 ]; then start_guide; fi
+    run_guide_action
 else
     # Command line mode
     case "$1" in

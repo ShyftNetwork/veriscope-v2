@@ -161,7 +161,11 @@ log_operation() {
 # Get Docker Compose project name
 # Returns: project name from docker-compose.yml (defaults to "veriscope")
 get_project_name() {
-    docker compose -f "${COMPOSE_FILE:-docker-compose.yml}" config --format json 2>/dev/null | jq -r '.name // "veriscope"'
+    local name
+    # docker-compose.yml does not load without a Redis password, which installs from before
+    # Redis 8 do not have yet. Any value will do to read the name.
+    name=$(REDIS_PASSWORD="${REDIS_PASSWORD:-unset}" docker compose -f "${COMPOSE_FILE:-docker-compose.yml}" config --format json 2>/dev/null | jq -r '.name // empty')
+    echo "${name:-${COMPOSE_PROJECT_NAME:-veriscope}}"
 }
 
 # Read variable from .env file

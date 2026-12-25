@@ -25,10 +25,13 @@ fail() { echo "[ERROR] $*" >&2; exit 1; }
 cleanup() {
     local code=$?
     trap - EXIT
+    trap '' INT TERM HUP # finish this, even if the SSH session is gone
     if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
     if [ "$code" -ne 0 ] && [ "$STOPPED" = yes ]; then
         echo "[ERROR] The export failed. Starting the old services again." >&2
         start_all || echo "[ERROR] They did not start. Run: $0 resume --dir $DIR" >&2
+    elif [ "$code" -ne 0 ] && [ "$STOPPED" = before ]; then
+        echo "[ERROR] The export failed. The services were already stopped, so they stay stopped." >&2
     fi
     exit "$code"
 }
@@ -38,7 +41,17 @@ env_value() {
     grep -E "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
-dc() { docker compose -f "$DIR/docker-compose.yml" --project-directory "$DIR" "$@"; }
+# Value of a key in the dashboard .env, read the way Laravel does: escapes, comments, ${VAR}
+laravel_value() {
+    local user dashboard="$DIR/veriscope_ta_dashboard"
+    user=$(systemctl show -p User --value ta)
+    runuser -u "${user:-root}" -- php -r 'require "$argv[1]/vendor/autoload.php"; echo Dotenv\Dotenv::parse(file_get_contents("$argv[1]/.env"))[$argv[2]] ?? "";' \
+        "$dashboard" "$1" 2>/dev/null || env_value "$dashboard/.env" "$1"
+}
+
+# The new docker-compose.yml does not load without a Redis password, which an old install
+# does not have. Nothing here recreates a container, so the value is not used.
+dc() { REDIS_PASSWORD="${REDIS_PASSWORD:-unset}" docker compose -f "$DIR/docker-compose.yml" --project-directory "$DIR" "$@"; }
 
 detect_mode() {
     if [ -f "$DIR/docker-compose.yml" ] && command -v docker >/dev/null && [ -n "$(dc ps -aq app 2>/dev/null)" ]; then
@@ -85,10 +98,9 @@ load_db_settings() {
         DB_USER=$(env_value "$DIR/.env" POSTGRES_USER); DB_USER=${DB_USER:-trustanchor}
         DB_NAME=$(env_value "$DIR/.env" POSTGRES_DB); DB_NAME=${DB_NAME:-trustanchor}
     else
-        local e="$DIR/veriscope_ta_dashboard/.env"
-        DB_USER=$(env_value "$e" DB_USERNAME)
-        DB_NAME=$(env_value "$e" DB_DATABASE)
-        PGHOST=$(env_value "$e" DB_HOST); PGPORT=$(env_value "$e" DB_PORT); PGPASSWORD=$(env_value "$e" DB_PASSWORD)
+        DB_USER=$(laravel_value DB_USERNAME)
+        DB_NAME=$(laravel_value DB_DATABASE)
+        PGHOST=$(laravel_value DB_HOST); PGPORT=$(laravel_value DB_PORT); PGPASSWORD=$(laravel_value DB_PASSWORD)
         export PGHOST PGPORT PGPASSWORD
     fi
 }
@@ -105,11 +117,30 @@ save_redis() {
         docker cp "$(dc ps -q redis):/tmp/export.rdb" "$WORK/redis.rdb" || return 1
         dc exec -T redis rm -f /tmp/export.rdb
     else
-        local e="$DIR/veriscope_ta_dashboard/.env" pw host port
-        pw=$(env_value "$e" REDIS_PASSWORD); host=$(env_value "$e" REDIS_HOST); port=$(env_value "$e" REDIS_PORT)
+        local pw host port
+        pw=$(laravel_value REDIS_PASSWORD); host=$(laravel_value REDIS_HOST); port=$(laravel_value REDIS_PORT)
         if [ -n "$pw" ] && [ "$pw" != null ]; then export REDISCLI_AUTH=$pw; fi
         redis-cli -h "${host:-127.0.0.1}" -p "${port:-6379}" --rdb "$WORK/redis.rdb" >/dev/null
     fi
+}
+
+was_running() {
+    if [ "$MODE" = docker ]; then
+        [ -n "$(dc ps -q --status running --status restarting app ta-node)" ]
+    else
+        systemctl is-active --quiet $(existing_services) || systemctl is-enabled --quiet $(existing_services)
+    fi
+}
+
+# Everything is written unencrypted first, next to the export file
+check_space() {
+    local db files need have
+    db=$(pg psql -tAc 'select pg_database_size(current_database()) / 1024') || fail "Cannot read the database size. Nothing was changed."
+    if [ "$MODE" = docker ]; then files=$(dc exec -T app du -sk /var/www/html/storage 2>/dev/null | cut -f1)
+    else files=$(du -sk "$DIR/veriscope_ta_dashboard/storage" | cut -f1); fi
+    need=$(( ${files:-0} * 2 + ${db:-0} + 51200 ))
+    have=$(df -Pk "$OUT" | awk 'NR==2 {print $4}')
+    [ "${have:-0}" -ge "$need" ] || fail "Not enough space in $OUT: about $((need / 1024)) MB needed, $((have / 1024)) MB free. Give another folder with --out. Nothing was changed."
 }
 
 save_files() {
@@ -148,23 +179,31 @@ read_passphrase() {
 }
 
 do_export() {
-    local tool file f
+    local tool file denied
     for tool in openssl tar gzip sha256sum; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
     if [ "$MODE" = host ]; then
+        [ "$(id -u)" = 0 ] || fail "Run this as root (sudo)"
         for tool in psql pg_dump redis-cli php runuser; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
     fi
     [ -n "$(env_value "$DIR/veriscope_ta_node/.env" TRUST_ANCHOR_PK)" ] || fail "No TRUST_ANCHOR_PK in $DIR/veriscope_ta_node/.env"
     load_db_settings
     pg psql -tAc 'select 1' >/dev/null || fail "Cannot reach the database. Nothing was changed."
+    # Also fails when the database is newer than pg_dump on this server
+    pg pg_dump --schema-only >/dev/null || fail "The database cannot be saved (see above). For 'server version mismatch', install the postgresql-client package of the database's version. Nothing was changed."
+    denied=$(pg psql -tAc "select count(*) from pg_class where relnamespace = 'public'::regnamespace and ((relkind in ('r', 'p') and not has_table_privilege(oid, 'select')) or (relkind = 'S' and not has_sequence_privilege(oid, 'select')))") \
+        || fail "Cannot check the database user. Nothing was changed."
+    [ "$denied" = 0 ] || fail "The database user $DB_USER cannot read $denied tables or sequences. Nothing was changed."
     mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || fail "Cannot use $OUT"
+    check_space
     read_passphrase
 
     trap cleanup EXIT
-    trap 'exit 130' INT TERM
+    trap 'exit 130' INT TERM HUP
     WORK=$(mktemp -d "$OUT/.veriscope-export.XXXXXX") || fail "Cannot write to $OUT"
 
     info "Stopping the dashboard and the signing node..."
-    STOPPED=yes
+    # After an earlier export the new server may be running: never start these again then
+    if was_running; then STOPPED=yes; else STOPPED=before; fi
     stop_all || fail "Could not stop the services"
 
     info "Saving the database..."
@@ -213,6 +252,7 @@ case "$ACTION" in
     export) detect_mode; do_export ;;
     resume)
         detect_mode
+        if [ "$MODE" = host ] && [ "$(id -u)" != 0 ]; then fail "Run this as root (sudo)"; fi
         echo "Only do this when the signing node on the new server is stopped."
         start_all && info "The old server is running again" ;;
     *) sed -n '2,12p' "$0"; exit 1 ;;
