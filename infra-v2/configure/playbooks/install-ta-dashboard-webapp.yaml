@@ -111,7 +111,10 @@
     - name: Install node.js deps of TA Dashboard app (npm install)
       community.general.npm:
         path: "{{ dashboard_root }}"
-        state: latest
+        # "latest" runs npm update, which ignores the lock file
+        ci: true
+      environment:
+        NPM_CONFIG_LEGACY_PEER_DEPS: "true"
       become: true
       become_user: "{{ service_user }}"
       when: operation in ['install', 'update']

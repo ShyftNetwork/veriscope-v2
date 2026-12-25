@@ -106,7 +106,8 @@
         recurse: true
         owner: veris
         group: veris
-      when: operation == 'install'
+      # git runs as root, so updated files belong to root and npm cannot write them
+      when: operation in ['install', 'update']
 
     # Obtain the stats of {{ install_root }} dir, and check that it still belongs
     # to 'veris' user. Fail otherwise.

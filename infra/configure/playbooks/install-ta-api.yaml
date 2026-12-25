@@ -63,7 +63,10 @@
     - name: npm install - Install TA API
       community.general.npm:
         path:  "{{ api_root }}"
-        state: latest
+        # "latest" runs npm update, which ignores the lock file
+        ci: true
+      environment:
+        NPM_CONFIG_LEGACY_PEER_DEPS: "true"
       when: operation in ['install', 'update']
 
     - name: Create ta-node services configs

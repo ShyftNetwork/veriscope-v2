@@ -11,12 +11,15 @@
     addresses: "{{ addresses + [item['address']] }}"
     preferred_names: "{{ preferred_names + [item['preferred_name']] }}"
   loop: "{{ hostvars[inventory_hostname]['trust_anchors'] }}"
+  # Each item holds a private key, and Ansible prints loop items
+  no_log: true
 
 - name: Prepare comma-separated strings
   set_fact:
     private_keys_csv: "{{ private_keys | join(',') }}"
     addresses_csv: "{{ addresses | join(',') }}"
     preferred_names_csv: "{{ preferred_names | join(',') }}"
+  no_log: true
 
 - name: Print TA addresses and preferred names CSV lists
   debug:
