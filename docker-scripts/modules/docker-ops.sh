@@ -41,10 +41,17 @@ build_images() {
 # keeps the old code. This replaces that code and keeps storage/ and .env.
 # Returns: 0 on success, 1 on failure
 upgrade_services() {
-    local container volume image
+    local container volume image legacy tables
 
-    if ! docker compose -f "$COMPOSE_FILE" exec -T app test -f /var/www/html/artisan; then
-        echo_error "The app container must be running. Start it first: $0 start"
+    # Redis needs a password since Redis 8, and docker-compose.yml does not load without one
+    if [ -z "$(get_env_var REDIS_PASSWORD "" true)" ]; then
+        generate_redis_credentials || return 1
+        load_env_file ".env" || return 1
+    fi
+
+    # It may be stopped: a failed upgrade can be run again
+    if [ -z "$(docker compose -f "$COMPOSE_FILE" ps -aq app)" ]; then
+        echo_error "No existing install found. To install, run: $0 full-install"
         return 1
     fi
 
@@ -57,7 +64,22 @@ upgrade_services() {
     build_images || return 1
 
     echo_info "Replacing the dashboard code..."
-    docker compose -f "$COMPOSE_FILE" stop nginx app || return 1
+    docker compose -f "$COMPOSE_FILE" stop nginx app ta-node || return 1
+
+    # Older installs keep their data in a PostgreSQL 12 volume
+    legacy="$(get_project_name)_postgres_data"
+    if docker volume inspect "$legacy" >/dev/null 2>&1; then
+        docker compose -f "$COMPOSE_FILE" up -d postgres || return 1
+        wait_for_postgres_tcp || return 1
+        tables=$(count_postgres_tables)
+        if [ -z "$tables" ]; then
+            echo_error "Could not read the PostgreSQL 17 database"
+            return 1
+        elif [ "$tables" -eq 0 ]; then
+            migrate_postgres_to_17 || return 1
+        fi
+    fi
+
     docker compose -f "$COMPOSE_FILE" create app || return 1
 
     container=$(docker compose -f "$COMPOSE_FILE" ps -aq app)
@@ -85,6 +107,10 @@ upgrade_services() {
         echo_error "Replacing the code failed. The dashboard is stopped. Fix the problem and run the upgrade again."
         return 1
     fi
+
+    # Redis Stack wrote its data as root; Redis 8 runs as the redis user
+    docker compose -f "$COMPOSE_FILE" stop redis || return 1
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T -u root --entrypoint chown redis -R redis:redis /data || return 1
 
     start_services || return 1
     wait_for_app_ready 120 || return 1

@@ -31,8 +31,9 @@ Work through the steps in order:
 >
 > Otherwise step 3 may no longer be able to match the stored keys to your node.
 
-The dashboard and the TA node must be upgraded together. Old and new versions
-cannot talk to each other. Expect a short outage.
+Your dashboard and your TA node must be upgraded together: an old one cannot talk
+to a new one. Expect a short outage. Your partners do not have to upgrade at the
+same time. KYC messages work between old and new installs.
 
 ### 1. Back up
 
@@ -69,7 +70,10 @@ git pull
 ```
 
 This backs up the database, rebuilds the images, replaces the dashboard code and
-runs the migrations. Your `.env` files and the dashboard's `storage` folder are kept.
+runs the migrations. If they are still on the old versions, it also moves the
+database from PostgreSQL 12 to 17 and Redis to version 8, and sets a Redis password
+in your `.env` files. Your other settings and the dashboard's `storage` folder are
+kept. If it stops with an error, fix the problem and run it again.
 
 Do not use `docker compose build` and `up` on their own. The dashboard code lives in
 the `app_data` volume, so a rebuild alone keeps running the old version.
@@ -249,8 +253,17 @@ your node was attacked, save a copy offline as evidence first. Then clear:
 Docker images built from older versions contain your trust anchor key. Remove the
 old ones with `docker image prune`, and delete any copies you pushed to a registry.
 
-Database backups made before step 3 still contain the stored keys. Delete them, or
-keep them encrypted and offline. **Restoring one brings the keys back**, so repeat
+Database backups made before step 3 still contain the stored keys. In Docker these
+are the files in `docker-scripts/backups/`, `backups/postgres12-migration-*.sql`, and
+the old PostgreSQL 12 volume. Once step 7 passes, remove the volume. Find its exact name
+first, and do not remove the one ending in `postgres17_data`:
+
+```bash
+docker volume ls | grep postgres_data
+docker volume rm <project>_postgres_data
+```
+
+Delete the backups too, or keep them encrypted and offline. **Restoring one brings the keys back**, so repeat
 step 3 after any restore.
 
 ### 7. Check the result
@@ -294,6 +307,7 @@ its balance. If it does, the dashboard and the TA node are talking to each other
 
 ### Going back
 
-Restore the code, the database and both `.env` files from step 1 together. The old
+Restore the code, the database and both `.env` files from step 1 together. This has
+not been tested. The old
 version cannot store new trust anchor accounts without the removed columns, and it
 still has the security problems, so do not leave it reachable from the internet.

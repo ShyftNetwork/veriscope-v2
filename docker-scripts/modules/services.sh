@@ -97,6 +97,10 @@ clear_cache() {
 
     local failed=false
 
+    # cache:clear fails when nothing has been cached yet and this folder is missing
+    docker compose -f "$COMPOSE_FILE" exec -T app install -d -o serviceuser -g serviceuser \
+        /var/www/html/storage/framework/cache /var/www/html/storage/framework/cache/data || failed=true
+
     if ! docker compose -f "$COMPOSE_FILE" exec app php artisan cache:clear; then
         echo_warn "Failed to clear application cache"
         failed=true

@@ -30,3 +30,7 @@ docker-scripts/CODE_QUALITY.md
 DOCKER.md
 
 .DS_Store
+
+# Database backups and dumps: they can contain private keys
+/backups/
+/docker-scripts/backups/

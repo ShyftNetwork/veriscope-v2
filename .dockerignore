@@ -67,3 +67,7 @@ build/
 veriscope_ta_node/.env
 veriscope_ta_dashboard/storage/app/eloquent_encryption*
 veriscope_ta_dashboard/storage/oauth-*.key
+
+# Database backups and dumps: they can contain private keys
+backups
+docker-scripts/backups
