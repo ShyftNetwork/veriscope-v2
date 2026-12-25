@@ -64,6 +64,7 @@ source "${MODULES_DIR}/ssl.sh"
 source "${MODULES_DIR}/chain.sh"
 source "${MODULES_DIR}/secrets.sh"
 source "${MODULES_DIR}/services.sh"
+source "${MODULES_DIR}/migrate.sh"
 
 # ============================================================================
 # SCRIPT-SPECIFIC FUNCTIONS
@@ -831,6 +832,17 @@ else
         upgrade)
             upgrade_services
             ;;
+        prepare-import)
+            shift
+            prepare_import "$@"
+            ;;
+        import)
+            shift
+            import_server "$@"
+            ;;
+        chain-status)
+            chain_status
+            ;;
         backup)
             backup_database
             ;;
@@ -851,6 +863,9 @@ else
             echo "  preflight                  - Run pre-flight system checks (ports, disk, network)"
             echo "  build                      - Build Docker images"
             echo "  upgrade                    - Upgrade an existing install to this version of the code"
+            echo "  prepare-import <network> <host> - New server: build the images and sync the chain"
+            echo "  import <file>              - New server: load a file made by scripts/migrate-export.sh"
+            echo "  chain-status               - Show how far the chain has synced"
             echo "  start                      - Start all services"
             echo "  stop                       - Stop all services"
             echo "  restart                    - Restart all services"

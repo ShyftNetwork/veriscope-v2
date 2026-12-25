@@ -35,3 +35,7 @@ DOCKER.md
 # Database backups and dumps: they can contain private keys
 /backups/
 /docker-scripts/backups/
+
+# Moving an install to a new server
+.import-incomplete
+veriscope-export-*.enc
