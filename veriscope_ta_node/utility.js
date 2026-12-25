@@ -329,12 +329,11 @@ module.exports =   {
       })
       .then((res) => {
         logger.debug('sendWebsocket success');
-        logger.debug(`statusCode: ${res.statusCode}`)
-        logger.debug(res)
+        logger.debug(`status: ${res.status}`)
       })
       .catch((error) => {
         logger.error('sendWebsocket error');
-        logger.error(error)
+        logger.error(error.message)
       });
     },
     sendWebhookMessageAsync: function (obj) {
@@ -371,9 +370,6 @@ module.exports =   {
 
     },
     GetEthPublicKey: function(privateKey) {
-
-      logger.debug("GetEthPublicKey");
-      logger.debug(privateKey);
 
       if (Buffer.isBuffer(privateKey)) {
           privateKey = "0x" + privateKey.toString('hex');
@@ -666,7 +662,7 @@ module.exports =   {
         try{
             result = await TrustAnchorExtraData_UniqueWithAccount.setTrustAnchorKeyValuePair(key_name, key_value, { nonce: nonceCount } );
         }catch(e){
-            logger.error('setTrustAnchorKeyValuePair error , account : ' + taPk);
+            logger.error('setTrustAnchorKeyValuePair error , account : ' + account + ' : ' + (e.shortMessage || e.code));
         }
         nonceCount++;
         //set nonceCount

@@ -1,5 +1,4 @@
 const express = require('express');
-const cookieParser = require('cookie-parser');
 const createError = require('http-errors');
 const bodyParser = require('body-parser');
 const winston = require('winston');
@@ -20,9 +19,8 @@ const keyv = new Keyv(process.env.REDIS_URI);
 keyv.on('error', err => {
   logger.error('Keyv Redis connection error:', err);
 });
-const { expressjwt: jwt } = require('express-jwt');
+const { installAuth } = require('./lib/auth');
 const utility = require('./utility');
-const session = require('express-session');
 
 
 const logger = winston.createLogger({
@@ -85,16 +83,8 @@ let TrustAnchorExtraData_Generic = attachedContract(process.env.TRUST_ANCHOR_EXT
 //APIS
 
 const app = express();
+installAuth(app, webhookClientSecret);
 app.use(bodyParser.json());
-app.use(cookieParser())
-app.use(session({
-  secret: webhookClientSecret,
-  resave: false,
-  saveUninitialized: true,
-  cookie: {
-    secure: false
-  }
-}))
 
 var queue = services.bull.queue;
 
@@ -104,37 +94,6 @@ app.use(function(req, res, next) {
   req['bull'] = app.locals.bull;
   next();
 })
-
-
-app.use(jwt({
-  secret: webhookClientSecret,
-  algorithms: ['HS256'],
-  credentialsRequired: true,
-  getToken: function fromCookieOrQuerystring(req) {
-    // query token
-    if (req.query && req.query.token) {
-      req.session.token = req.query.token;
-      return req.query.token;
-    } else if (req.session.token) {
-      return req.session.token;
-    }
-
-    return null;
-
-  }
-}));
-
-
-app.use(function(err, req, res, next) {
-
-  if (req.url.includes("arena") && err.name === 'UnauthorizedError') {
-    req.session.destroy();
-    return res.status(401).send('Invalid token');
-  }
-
-  next();
-});
-
 
 
 app.use('/', services.bull.arena);
@@ -402,28 +361,9 @@ app.get('/create-new-user-account', (req, res) => {
         console.log(error);
       }
 
-      var account_logger = {
-        prefname: TRUST_ANCHOR_PREFNAME[theNumber],
-        address: TRUST_ANCHOR_ACCOUNT[theNumber],
-        private_key: "xxxxxxxxxx",
-        public_key: ta_public_key,
-        signature_hash: ta_sign_template
-      };
-
-      var data_logger = {
-        account: account_logger
-      };
-
-      var obj_logger = {
-        user_id: user_id,
-        message: "create-new-user-account",
-        data: data_logger
-      };
-
       var account = {
         prefname: TRUST_ANCHOR_PREFNAME[theNumber],
         address: TRUST_ANCHOR_ACCOUNT[theNumber],
-        private_key: TRUST_ANCHOR_PK[theNumber],
         public_key: ta_public_key,
         signature_hash: ta_sign_template
       };
@@ -443,7 +383,7 @@ app.get('/create-new-user-account', (req, res) => {
         data : dataResult
       };
 
-      logger.info(obj_logger);
+      logger.info(obj);
       utility.sendWebhookMessage(obj);
       res.sendStatus(200);
 
@@ -669,9 +609,6 @@ app.get('/ta-get-attestation-array-for-ta-account/:account', (req, res) => {
   res.sendStatus(201);
 });
 
-app.get('/', (req, res) => {
-  res.sendStatus(200);
-});
 
 
 /*
@@ -730,7 +667,7 @@ keyv.on('error', (err) => {
 
 
 
-app.listen(httpPort, async () => {
+app.listen(httpPort, process.env.HTTP_API_HOST || '0.0.0.0', async () => {
   await keyv.clear();
   _.each((process.env.TRUST_ANCHOR_PK).split(","), async  function(pk)  {
     let signer = new ethers.Wallet(normalizePrivateKey(pk), provider);
