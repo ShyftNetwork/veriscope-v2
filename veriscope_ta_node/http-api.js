@@ -288,40 +288,22 @@ function transform_EVT_verifyTrustAnchor(events, done) {
   });
 }
 
+const transforms = {
+  EVT_setAttestation: transform_EVT_setAttestation,
+  EVT_setTrustAnchorKeyValuePairCreated: transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated,
+  EVT_setTrustAnchorKeyValuePairUpdated: transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated,
+  EVT_setDataRetrievalParametersCreated: transform_EVT_setDataRetrievalParametersCreated,
+  EVT_setValidationForKeyValuePairData: transform_EVT_setValidationForKeyValuePairData,
+  EVT_verifyTrustAnchor: transform_EVT_verifyTrustAnchor,
+};
+
+// One block can hold different kinds of events
 function pipe(events, done) {
-  if (events.length) {
-    switch (events[0].name) {
-      case 'EVT_setAttestation':
-        transform_EVT_setAttestation(events, done);
-        break;
-      case 'EVT_setTrustAnchorKeyValuePairCreated':
-        transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated(events, done);
-        break;
-      case 'EVT_setTrustAnchorKeyValuePairUpdated':
-        transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated(events, done);
-        break;
-      case 'EVT_setDataRetrievalParametersCreated':
-        transform_EVT_setDataRetrievalParametersCreated(events, done);
-        break;
-      case 'EVT_setValidationForKeyValuePairData':
-        transform_EVT_setValidationForKeyValuePairData(events, done);
-        break;
-      case 'EVT_verifyTrustAnchor':
-        transform_EVT_verifyTrustAnchor(events, done);
-        break;
-      default:
-        done();
-    }
-    done();
-  }
+  events.forEach((evt) => {
+    if (Object.hasOwn(transforms, evt.name)) transforms[evt.name]([evt], () => {});
+  });
   done();
 }
-
-
-
-
-
-
 
 app.get('/refresh_event_sync', async (req, res) => {
   ethereumEvents.stop();
@@ -668,10 +650,12 @@ keyv.on('error', (err) => {
 
 
 app.listen(httpPort, process.env.HTTP_API_HOST || '0.0.0.0', async () => {
-  await keyv.clear();
   _.each((process.env.TRUST_ANCHOR_PK).split(","), async  function(pk)  {
     let signer = new ethers.Wallet(normalizePrivateKey(pk), provider);
     let addr   = await signer.getAddress();
+    // Keep startBlock: if the chain is not ready yet this process stops here, and without
+    // startBlock the next start would send every old event again
+    await keyv.delete(`nonceCount_${addr}`);
     let nonceCount = await provider.getTransactionCount(addr);
     await keyv.set(`nonceCount_${addr}`, nonceCount);
    });

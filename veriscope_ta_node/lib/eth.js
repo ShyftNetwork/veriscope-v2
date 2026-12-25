@@ -6,8 +6,10 @@ const { ethers } = require('ethers');
 // tolerated that; v6 does not, so normalise everywhere a key is used.
 function normalizePrivateKey(pk) {
   if (pk === undefined || pk === null) return pk;
-  pk = String(pk).trim();
-  return /^0x/i.test(pk) ? pk : '0x' + pk;
+  pk = String(pk).trim().replace(/^0x/i, '');
+  // ethers would put the value, so nearly the whole key, in its error message
+  if (!/^[0-9a-f]{64}$/i.test(pk)) throw new Error('Invalid private key: expected 64 hex characters');
+  return '0x' + pk;
 }
 
 function addressOfPrivateKey(pk) {
@@ -39,7 +41,8 @@ function toJsonSafe(value) {
   if (typeof value === 'object' && typeof value.toArray === 'function') {
     try {
       const obj = value.toObject();
-      if (Object.keys(obj).length) {
+      // ethers names the only entry of a one-element array "_"
+      if (Object.keys(obj).length && Object.keys(obj).join() !== '_') {
         const out = {};
         for (const k of Object.keys(obj)) out[k] = toJsonSafe(obj[k]);
         return out;

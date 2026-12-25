@@ -44,6 +44,7 @@ test('signing endpoints accept a valid API token, health check is open', () => w
 test('arena swaps a token for a session that cannot reach the API', () => withServer(async base => {
   assert.equal((await get(base + '/arena/')).status, 401);
   assert.equal((await get(base + '/arena/?token=' + sign(API_AUDIENCE))).status, 401);
+  assert.equal((await get(base + '/ARENA/', { authorization: 'Bearer ' + sign(API_AUDIENCE) })).status, 401);
   const login = await get(base + '/arena/?token=' + sign(ARENA_AUDIENCE));
   assert.equal(login.status, 302);
   assert.equal(login.headers.get('location'), '/arena');

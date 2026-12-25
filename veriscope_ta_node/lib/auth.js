@@ -59,7 +59,10 @@ function installAuth(app, secret) {
   app.use((req, res, next) => {
     // express-jwt waves CORS preflights through; nothing here needs them
     if (req.method === 'OPTIONS') return res.sendStatus(405);
-    return /^\/arena(\/|$)/.test(req.path) ? requireArena(req, res, next) : requireApi(req, res, next);
+    if (/^\/arena(\/|$)/.test(req.path)) return requireArena(req, res, next);
+    // Express also routes /ARENA to the queue UI, where an API token must not work
+    if (/^\/arena(\/|$)/i.test(req.path)) return res.sendStatus(401);
+    return requireApi(req, res, next);
   });
 
   // Never fall through to a route after a failed check

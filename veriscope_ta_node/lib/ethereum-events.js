@@ -38,6 +38,8 @@ function toPlain(value) {
     let named = false;
     try {
       const obj = value.toObject();
+      // ethers names the only entry of a one-element array "_"
+      if (Object.keys(obj).join() === '_') return value.toArray().map(toPlain);
       for (const k of Object.keys(obj)) { out[k] = toPlain(obj[k]); named = true; }
     } catch (e) { /* positional-only result */ }
     if (!named) return value.toArray().map(toPlain);
@@ -65,15 +67,21 @@ class EthereumEvents extends EventEmitter {
     this._processing = false;
     this._blockCache = new Map();
     this._timer = null;
+    this._run = 0;
   }
 
   start(startBlock) {
+    this.stop();
     this._running = true;
     this._poll(startBlock !== undefined && startBlock !== null ? Number(startBlock) : undefined);
   }
 
   stop() {
     this._running = false;
+    // A poll or block still in progress belongs to the old run and must not continue in a new one
+    this._run++;
+    this._queue = [];
+    this._processing = false;
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
   }
 
@@ -85,8 +93,10 @@ class EthereumEvents extends EventEmitter {
   }
 
   async _poll(fromBlock) {
+    const run = this._run;
     try {
       const latestBlock = await this._provider.getBlockNumber();
+      if (run !== this._run) return;
       if (fromBlock === undefined || Number.isNaN(fromBlock)) fromBlock = latestBlock;
 
       // Only ever hand out confirmed blocks (same contract as 'block.confirmed').
@@ -95,6 +105,7 @@ class EthereumEvents extends EventEmitter {
 
       if (toBlock >= fromBlock) {
         const events = await this._getEvents(fromBlock, toBlock);
+        if (run !== this._run) return;
         for (let b = fromBlock; b <= toBlock; b++) {
           this._queue.push({ number: b, events: events.filter(e => e.blockNumber === b) });
         }
@@ -104,6 +115,7 @@ class EthereumEvents extends EventEmitter {
         this._schedule(() => this._poll(fromBlock), this._opts.pollInterval);
       }
     } catch (err) {
+      if (run !== this._run) return;
       this.emit('error', err);
       this._schedule(() => this._poll(fromBlock), this._opts.backoff);
     }
@@ -113,7 +125,11 @@ class EthereumEvents extends EventEmitter {
     const block = this._queue[0];
     if (!this._running || !block || this._processing) return;
     this._processing = true;
+    const run = this._run;
+    let called = false;
     const done = (err) => {
+      if (called || run !== this._run) return;
+      called = true;
       if (err == null) this._queue.shift();
       this._processing = false;
       this._next();
