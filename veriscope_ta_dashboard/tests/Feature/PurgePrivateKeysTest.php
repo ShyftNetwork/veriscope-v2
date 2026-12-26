@@ -132,6 +132,32 @@ class PurgePrivateKeysTest extends TestCase
         $this->purge(['--force' => true]);
     }
 
+    public function test_loading_the_node_account_keeps_accounts_with_users_or_keys(): void
+    {
+        $user = \App\User::create(['email' => 'load@example.test', 'first_name' => 'T', 'last_name' => 'A', 'password' => 'x']);
+        $empty = $this->anchor('empty', []);
+        $withKey = $this->anchor('with-key', ['private_key_encrypt' => $this->encrypt($this->other)]);
+        $withUser = $this->anchor('with-user', []);
+        DB::table('trust_anchor_users')->insert(['trust_anchor_id' => $withUser, 'prefname' => 'u', 'account_address' => '0x1', 'private_key_encrypt' => $this->encrypt($this->other)]);
+        $withWallet = $this->anchor('with-wallet', []);
+        DB::table('crypto_wallet_types')->insertOrIgnore(['id' => 2, 'wallet_type' => 'ETH']);
+        DB::table('crypto_wallet_addresses')->insert(['address' => '0x2', 'crypto_wallet_type_id' => 2, 'trust_anchor_id' => $withWallet, 'private_key' => $this->other]);
+
+        $this->postJson('/webhook', ['obj' => [
+            'message' => 'create-new-user-account', 'user_id' => $user->id,
+            'data' => [['account' => [
+                'prefname' => 'node', 'address' => '0xabc', 'public_key' => 'pub',
+                'signature_hash' => ['SignatureHash' => 'h', 'Signature' => ['r' => '1']],
+            ]]],
+        ]], ['X-WEBHOOK-TOKEN' => config('shyft.webhook_client_secret')])->assertOk();
+
+        $ids = DB::table('trust_anchors')->pluck('id')->all();
+        $this->assertNotContains($empty, $ids);
+        $this->assertSame([], array_diff([$withKey, $withUser, $withWallet], $ids));
+        $this->assertCount(1, $this->left('trust_anchor_users'));
+        $this->assertCount(1, $this->left('crypto_wallet_addresses'));
+    }
+
     public function test_migration_keeps_columns_that_still_hold_a_key(): void
     {
         $id = $this->anchor('live', ['private_key' => $this->live]);

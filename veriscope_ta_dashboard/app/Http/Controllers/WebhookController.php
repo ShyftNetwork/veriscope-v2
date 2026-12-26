@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\StoredPrivateKeys;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use App\Events\ContractsInstantiate;
@@ -182,7 +183,13 @@ class WebhookController extends Controller
 
             $userID = $data['user_id'];
             $newAccountList = array_column((array_column($data['data'], 'account')), 'address');
-            $deleteResult = TrustAnchor::whereNotIn('account_address', $newAccountList)->delete();
+            // Deleting an account also deletes its users and wallets, and the only copy of their
+            // keys. Accounts that still have any of those stay.
+            TrustAnchor::whereNotIn('account_address', $newAccountList)
+                ->whereDoesntHave('trustAnchorUser')
+                ->whereNotIn('id', StoredPrivateKeys::rows('trust_anchors')->select('id'))
+                ->whereNotIn('id', StoredPrivateKeys::rows('crypto_wallet_addresses')->whereNotNull('trust_anchor_id')->select('trust_anchor_id'))
+                ->delete();
 
             foreach ($data['data'] as $index => $value) {
                 $accountAddress = $value['account']['address'];
