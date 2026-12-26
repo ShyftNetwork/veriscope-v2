@@ -20,7 +20,8 @@ while :; do
     echo "[$(date)] Running certificate renewal check..."
 
     # Run certbot renew and capture output
-    if certbot renew 2>&1 | tee /tmp/certbot-output.log; then
+    # --webroot: certificates copied from a bare metal server ask for port 80, which nginx has here
+    if certbot renew --webroot -w /var/www/certbot 2>&1 | tee /tmp/certbot-output.log; then
         echo "[$(date)] Certbot renew completed"
 
         # Check if any certificates were actually renewed

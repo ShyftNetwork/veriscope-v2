@@ -15,7 +15,7 @@ COPY ./veriscope_ta_node/package*.json ./
 # Install dependencies
 RUN npm install --production
 
-# Copy application code (includes .env for runtime configuration)
+# Copy application code. The .env file stays out of the image; compose mounts it.
 COPY --chown=node:node ./veriscope_ta_node/ ./
 
 # Create logs directory with correct permissions

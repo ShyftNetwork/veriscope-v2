@@ -31,8 +31,8 @@ readonly CONTAINER_APP="veriscope-app"
 readonly CONTAINER_TA_NODE="veriscope-ta-node"
 readonly CONTAINER_CERTBOT="veriscope-certbot"
 
-readonly RESETTABLE_VOLUMES="postgres_data redis_data app_data artifacts"
-readonly ALL_VOLUMES="postgres_data redis_data app_data artifacts nethermind_data certbot_conf certbot_www"
+readonly RESETTABLE_VOLUMES="postgres_data postgres17_data redis_data app_data artifacts"
+readonly ALL_VOLUMES="postgres_data postgres17_data redis_data app_data artifacts nethermind_data certbot_conf certbot_www"
 
 readonly TUNNEL_STARTUP_WAIT=5
 readonly SERVICE_STARTUP_WAIT=15
@@ -287,6 +287,9 @@ perform_full_install() {
             echo_info "$1"
         fi
     }
+
+    # Before anything is changed
+    confirm_new_install || return 1
 
     # Step 1: Pre-flight checks
     step_info "Running pre-flight checks..."

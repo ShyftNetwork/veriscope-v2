@@ -136,6 +136,7 @@ start_services() {
         return 1
     fi
     echo_info "Services started. Use 'docker compose -f $COMPOSE_FILE ps' to check status"
+    start_ssl_renewal
 }
 
 # Stop all services
@@ -353,6 +354,26 @@ reset_volumes() {
 
     echo_info "Successfully removed $removed volume(s)"
     echo_warn "You will need to run migrations and seed the database again"
+}
+
+# A new install deletes the database and the encryption keys. Ask first if there are any.
+# Returns: 0 to go on, 1 to stop
+confirm_new_install() {
+    local project volume answer="" found=""
+    project=$(get_project_name)
+    for volume in postgres_data postgres17_data app_data; do
+        if docker volume inspect "${project}_${volume}" >/dev/null 2>&1; then found="$found ${project}_${volume}"; fi
+    done
+    if [ -z "$found" ]; then return 0; fi
+
+    echo_error "This server already has an install:$found"
+    echo_info "To update it and keep all data, stop here and run: $0 upgrade"
+    echo_warn "A new install deletes the database, all users, the encryption keys and the KYC data."
+    read -r -p "Type 'delete everything' to start over: " answer || true
+    if [ "$answer" != "delete everything" ]; then
+        echo_info "Nothing was changed"
+        return 1
+    fi
 }
 
 # Remove specific data volumes (helper function for installations)

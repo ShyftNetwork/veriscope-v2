@@ -71,19 +71,16 @@ COPY ./veriscope_ta_dashboard/docker/8.0/php.ini /etc/php/8.4/fpm/conf.d/99-serv
 COPY ./veriscope_ta_dashboard/docker/8.0/www.conf /etc/php/8.4/fpm/pool.d/www.conf
 RUN chmod +x /usr/local/bin/start-container
 
-# Copy Laravel application code (excluding .env which is copied separately)
+# Copy Laravel application code. The .env files stay out of the image; compose mounts them.
 COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_dashboard /var/www/html
 COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_node /var/www/veriscope_ta_node
 
 # Install PHP dependencies
 RUN cd /var/www/html && composer install --no-dev --optimize-autoloader --no-interaction
 
-# Copy .env file into the image for runtime configuration
-COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_dashboard/.env /var/www/html/.env
-
 # Install NPM dependencies and build frontend assets
-# This ensures assets are built with environment variables from .env
-RUN cd /var/www/html && npm install --legacy-peer-deps && npm run prod
+# The MIX_ values in .env go into the page scripts; the file itself is not kept
+RUN --mount=type=secret,id=dashboard_env,target=/var/www/html/.env cd /var/www/html && npm install --legacy-peer-deps && npm run prod
 
 # Create Laravel writable directories if they don't exist
 RUN mkdir -p /var/www/html/storage/app \
