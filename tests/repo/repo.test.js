@@ -96,3 +96,33 @@ describe('Given the network settings', () => {
     assert.deepEqual(on, []);
   });
 });
+
+describe('Given the dashboard page scripts', () => {
+  it('when one file imports another, then that file exists', () => {
+    const missing = [];
+    for (const f of files.filter(f => /^veriscope_ta_dashboard\/resources\/js\/.*\.(js|vue)$/.test(f))) {
+      const code = read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+      for (const [, name] of code.matchAll(/(?:from\s+|import\s+|require\(|import\()\s*['"](\.[^'"]+)['"]/g)) {
+        const target = path.join(root, path.dirname(f), name);
+        const found = ['', '.js', '.vue', '.json', '/index.js'].some(end => fs.existsSync(target + end) && fs.statSync(target + end).isFile());
+        if (!found) missing.push(`${f} -> ${name}`);
+      }
+    }
+    assert.deepEqual(missing, []);
+  });
+
+  it('when searching or sorting a table from page 3, then it loads page 1', () => {
+    const script = read('veriscope_ta_dashboard/resources/js/common/VueUrlGoodTable.vue').split('<script>')[1].split('</script>')[0]
+      .replace(/^import [\s\S]*?;$/gm, '').replace('export default', 'return');
+    const { methods } = new Function('VueGoodTable', 'SimpleButton', 'tableFormatter', script)();
+    const load = act => {
+      let asked;
+      const table = { ...methods, searchTerm: '0xab', columns: [{ field: 'id' }], serverParams: { page: 3, perPage: 10 }, loadItems() { asked = this.serverParams; } };
+      act(table);
+      return asked;
+    };
+    assert.equal(load(t => t.onSearch({})).page, 1);
+    assert.equal(load(t => t.onSortChange({ sortType: 'asc', columnIndex: 0 })).page, 1);
+    assert.equal(load(t => t.onPageChange({ currentPage: 2 })).page, 2);
+  });
+});

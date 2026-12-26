@@ -5,10 +5,9 @@ namespace App\Traits;
 trait Searchable
 {
     /**
-     *
+     * Search ignores capitals: addresses are written both with and without them
      */
     function scopeSearch($query, $term ) {
-        // $term = strtolower($term);//doesn't work for account addresses
         if(isset($this->searchable)) {
             foreach($this->searchable as $i => $col) {
                 if(stripos($col, '.') !== false) {
@@ -17,19 +16,19 @@ trait Searchable
                   $sub = explode('.', $col);
                   if($i > 0) {
                     $query->orWhereHas($sub[0], function($q) use($sub, $term, $i) {
-                        $q->where($sub[1], 'LIKE', "%{$term}%");
+                        $q->whereLike($sub[1], "%{$term}%");
                     });
                   } else {
                     $query->whereHas($sub[0], function($q) use($sub, $term, $i) {
-                        $q->where($sub[1], 'LIKE', "%{$term}%");
+                        $q->whereLike($sub[1], "%{$term}%");
                     });
                   }
                 } else {
                   // search the base model normally
                   if($i > 0) {
-                      $query->orWhere($col, 'LIKE', "%{$term}%");
+                      $query->orWhereLike($col, "%{$term}%");
                   } else {
-                      $query->where($col, 'LIKE', "%{$term}%");
+                      $query->whereLike($col, "%{$term}%");
                   }
                 }
             }
