@@ -163,8 +163,10 @@ upgrade_system() {
 
 	local proposed_installed=no
 	if [ "$KERNEL_FROM_PROPOSED" = "yes" ]; then
-		install_kernel_from_proposed
-		case $? in
+		# "Already current" is 2. Without the || a second run ends the whole script here.
+		local result=0
+		install_kernel_from_proposed || result=$?
+		case $result in
 			0) proposed_installed=yes ;;
 			1) echo_error "Failed to install the kernel from -proposed"; return 1 ;;
 		esac

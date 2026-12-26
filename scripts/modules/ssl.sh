@@ -44,18 +44,16 @@ renew_ssl_certificate() {
 setup_auto_renewal() {
     echo_info "Setting up automatic certificate renewal..."
 
-    # Create renewal script
+    # nginx only stops when a certificate is really due
     cat > /usr/local/bin/renew-veriscope-ssl.sh << 'RENEWAL_SCRIPT'
 #!/bin/bash
-systemctl stop nginx
-certbot renew --quiet
-systemctl start nginx
+certbot renew --quiet --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx"
 RENEWAL_SCRIPT
 
     chmod +x /usr/local/bin/renew-veriscope-ssl.sh
 
-    # Add to crontab (run twice daily)
-    (crontab -l 2>/dev/null; echo "0 0,12 * * * /usr/local/bin/renew-veriscope-ssl.sh") | crontab -
+    # Run twice a day. Replaces an earlier entry, so that this can run again.
+    (crontab -l 2>/dev/null | grep -v renew-veriscope-ssl.sh || true; echo "0 0,12 * * * /usr/local/bin/renew-veriscope-ssl.sh") | crontab -
 
     echo_info "Auto-renewal configured (runs twice daily)"
     return 0

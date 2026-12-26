@@ -178,6 +178,7 @@ full_install() {
 	create_postgres_trustanchor_db
 	install_redis
 	setup_or_renew_ssl
+	setup_auto_renewal
 	setup_nginx
 	create_sealer_keypair
 	install_or_update_nodejs
