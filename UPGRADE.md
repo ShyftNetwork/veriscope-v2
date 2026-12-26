@@ -109,6 +109,8 @@ Work through the steps in order:
 > - run `php artisan encrypt:generate`, or any "regenerate encrypt secret" option
 > - delete the Docker `app_data` volume
 > - change `TRUST_ANCHOR_PK`
+> - click **Load TA Account** in the dashboard. It deletes accounts that are not in the TA
+>   node's `.env`, together with their stored keys
 >
 > Otherwise step 3 may no longer be able to match the stored keys to your node.
 
