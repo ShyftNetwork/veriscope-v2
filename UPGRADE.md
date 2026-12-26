@@ -149,24 +149,37 @@ Do not use `docker compose build` and `up` instead. That keeps running the old d
 
 #### Bare metal
 
-First check two things:
+First check that `git remote -v` shows `ShyftNetwork/veriscope-v2`. If not, run
+`git remote set-url origin https://github.com/ShyftNetwork/veriscope-v2.git`.
 
-- `git remote -v` must show `ShyftNetwork/veriscope-v2`. If not, run
-  `git remote set-url origin https://github.com/ShyftNetwork/veriscope-v2.git`.
-- `node -v` must show 22.23.4 or later. If not, run
-  `apt-get update && apt-get install --only-upgrade nodejs`. If that fails on the Redis key,
-  run `git pull` and then the Redis commands in
-  [step 4](#4-close-the-internal-ports-bare-metal-and-ansible) first.
-
-Then run this as root. Replace `serviceuser` with the user your services run as
+Run everything below as root. Replace `serviceuser` with the user your services run as
 (`systemctl show -p User ta`).
+
+**1. Get the new code, and upgrade PHP and Node.js.** `fix_apt_sources` turns off the nginx
+package source that no longer exists and updates the Redis key. Without it, `apt-get update` fails
+on older servers.
 
 ```bash
 cd /opt/veriscope
 RUN_AS=serviceuser
-
 sudo -u $RUN_AS git pull
+```
 
+```bash
+scripts/setup-vasp.sh fix_apt_sources upgrade_php
+apt-get install --only-upgrade nodejs
+php -v
+node -v
+```
+
+PHP must be 8.4.27 or later and Node.js 22.23.4 or later. If not, stop here.
+
+**2. Upgrade Veriscope.** Copy the whole block. It stops at the first error and says so.
+
+```bash
+RUN_AS=serviceuser
+(
+set -e
 systemctl stop ta ta-wss ta-schedule horizon ta-node-1
 
 cd /opt/veriscope/veriscope_ta_node
@@ -184,6 +197,21 @@ sudo -u $RUN_AS php artisan optimize:clear
 /opt/veriscope/scripts/setup-vasp.sh update_service_files
 
 systemctl restart ta ta-wss ta-schedule horizon ta-node-1
+)
+if [ $? = 0 ]; then echo "UPGRADE COMPLETE"; else echo "STOPPED: fix the error above, then run this block again"; fi
+```
+
+**3. Upgrade Nethermind.** This keeps the chain data and your `config.cfg`. It replaces
+`static-nodes.json` with the list of this release.
+
+```bash
+scripts/setup-vasp.sh install_or_update_nethermind
+```
+
+**4. Renew the HTTPS certificate automatically**, unless you already do that another way:
+
+```bash
+scripts/setup-vasp.sh setup_auto_renewal
 ```
 
 The menu numbers in `scripts/setup-vasp.sh` changed, so read the menu before you choose.
@@ -213,6 +241,11 @@ On the machine you run Ansible from, in the main folder of this repository:
    ```
 
 It downloads `ShyftNetwork/veriscope-v2`. To use your own copy, add `-e repo_url=<address>`.
+
+6. Upgrade PHP and Nethermind the same way, with `upgrade-php.yaml` and `upgrade-nethermind.yaml`.
+   The second one keeps the chain data. It writes `/opt/nm/config.cfg` again, so copy that file
+   first if you changed it by hand. Do not use this playbook from an older release: it deletes the
+   chain.
 
 #### If `git pull` stops
 
@@ -387,6 +420,13 @@ docker volume rm <project>_postgres_data
   redirects to another address.
 - `/kyc-template` accepts up to 120 requests a minute from each address.
 - `GET /api/v1/server/systemchecks` shows only pass or fail without an API token.
+- These API calls now need the token of an admin: `upload_addresses` (sending and deleting),
+  `rescan_attestations`, `refresh_event_sync`, `edit-latest-block-event` and
+  `delete_sandbox_templates`. Others get 403.
+- The list of analytics providers in the API no longer contains their keys.
+- API calls with a user number in the address work only for the user of the token.
+- `retry_kyc_template` now sends every kind of failed KYC message again.
+- In Docker, `full-install` on a server with an install asks before it deletes anything.
 - The setup scripts no longer print private keys. Back up `veriscope_ta_node/.env` yourself.
 - `install-veriscope.yaml` stops if Veriscope is already installed. To start over and lose the
   keys, add `-e allow_reinstall=true`.
@@ -399,7 +439,8 @@ docker volume rm <project>_postgres_data
 - Password reset links expire and work once. Links sent before the upgrade no longer work.
 - API tokens of suspended users no longer work.
 
-**Versions:** Laravel 12, PHP 8.4.1 or later, Nethermind 1.39.3. Terraform creates new servers
+**Versions:** Laravel 12, PHP 8.4.27 or later, Node.js 22.23.4 or later,
+Nethermind 1.39.3. Terraform creates new servers
 with Ubuntu 24.04 and does not replace existing ones. nginx now comes from Ubuntu, because the
 `ondrej/nginx` source no longer exists.
 

@@ -150,6 +150,42 @@ export_short_passphrase() {
     equal "$(cat state)" running "the old server"; lacks "$(cat calls)" " stop "
 }
 
+repeat_install() {
+    load_docker_scripts
+    confirm_new_install < /dev/null > out || die "an empty server was refused"
+    VOLUMES="veriscope_postgres17_data"
+    ! confirm_new_install < /dev/null > out 2>&1 || die "it went on without an answer"
+    ! confirm_new_install <<< yes > out 2>&1 || die "it went on after a plain yes"
+    has "$(cat out)" "upgrade"; lacks "$(cat calls)" "volume rm"
+    confirm_new_install <<< 'delete everything' > out 2>&1 || die "refused after the full answer"
+    # The keys must never go without the data they belong to, or the other way round
+    local list v; list=$(sed -n 's/^readonly RESETTABLE_VOLUMES="\(.*\)"/\1/p' "$REPO/docker-scripts/setup-docker.sh")
+    for v in app_data postgres_data postgres17_data; do has " $list " " $v "; done
+}
+
+restore() {
+    load_docker_scripts
+    source <(sed -n '/^restore_database() {/,/^}/p' "$REPO/docker-scripts/modules/backup-restore.sh")
+    load_db_credentials() { POSTGRES_USER=u POSTGRES_DB=d; }; validate_backup_path() { :; }; is_container_running() { :; }; wait_for_postgres_ready() { :; }; log_operation() { echo "$1 $2" >> "$DIR_TEST/log"; }
+    docker() {
+        echo "docker $*" >> "$DIR_TEST/calls"
+        case "$*" in *"ps --services"*) printf 'app\npostgres\n' ;; *psql*) cat > "$DIR_TEST/sql"; [ ! -e "$DIR_TEST/broken" ] || { echo "ERROR: no" >&2; return 3; } ;; esac
+    }
+    printf 'CREATE TABLE a();\n' > half.sql
+    ! restore_database half.sql <<< yes > out 2>&1 || die "half a backup was accepted"
+    lacks "$(cat calls)" psql
+
+    printf 'CREATE TABLE a();\n-- PostgreSQL database dump complete\n' | gzip > full.sql.gz
+    restore_database full.sql.gz <<< yes > out 2>&1 || die "$(cat out)"
+    has "$(cat sql)" "DROP SCHEMA public"; has "$(cat sql)" "CREATE TABLE a"
+    has "$(cat calls)" "ON_ERROR_STOP=1 --single-transaction"
+    has "$(cat calls)" "stop app"; has "$(cat calls)" "start app"
+
+    touch broken
+    ! restore_database full.sql.gz <<< yes > out 2>&1 || die "an error was reported as success"
+    has "$(cat out)" "ERROR: no"; equal "$(tail -1 log)" "DATABASE_RESTORE FAILED" "log"
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     echo "Docker upgrade and move to a new server"
     scenario "Given values with special characters, when a .env file is changed, then only that key changes" env_values
@@ -163,5 +199,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     scenario "Given a running server, when it is exported, then it stops and the file is encrypted and complete" export_works
     scenario "Given an export that fails, when it stops, then the old server runs again" export_fails
     scenario "Given a short passphrase, when exporting, then the server is not touched" export_short_passphrase
+    scenario "Given an install, when a new install is started, then nothing is deleted without the full answer" repeat_install
+    scenario "Given a backup, when it is restored, then it replaces the data or reports the error" restore
     finish
 fi

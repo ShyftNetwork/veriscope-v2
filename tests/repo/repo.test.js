@@ -48,7 +48,7 @@ describe('Given the upgrade guide', () => {
   });
 
   it('when following the bare metal steps, then keys are cleaned up after the migration, without erasing user keys', () => {
-    const steps = blocks.find(b => b.includes('RUN_AS='));
+    const steps = blocks.find(b => b.includes('artisan migrate --force'));
     assert.ok(steps.indexOf('artisan migrate --force') < steps.indexOf('artisan keys:purge --force'));
     assert.doesNotMatch(steps, /--user-keys|--unmatched/);
   });
@@ -124,5 +124,63 @@ describe('Given the dashboard page scripts', () => {
     assert.equal(load(t => t.onSearch({})).page, 1);
     assert.equal(load(t => t.onSortChange({ sortType: 'asc', columnIndex: 0 })).page, 1);
     assert.equal(load(t => t.onPageChange({ currentPage: 2 })).page, 2);
+  });
+});
+
+describe('Given a server that restarts or is upgraded', () => {
+  const compose = read('docker-compose.yml');
+  const part = compose.slice(compose.indexOf('\nservices:') + 11, compose.indexOf('\nvolumes:'));
+  const services = Object.fromEntries(part.split(/^(?=  [a-z-]+:$)/m).filter(s => /^  [a-z-]+:\n/.test(s)).map(s => [s.trim().split(':')[0], s]));
+
+  it('when Docker starts again, then every service does too', () => {
+    assert.ok(Object.keys(services).length >= 8, Object.keys(services).join());
+    assert.deepEqual(Object.keys(services).filter(s => !/^    restart: unless-stopped$/m.test(services[s])), []);
+  });
+
+  it('when the database is ready later than the dashboard, then the dashboard programs keep trying', () => {
+    const programs = read('veriscope_ta_dashboard/docker/8.0/supervisord.conf').split(/^(?=\[program:)/m).filter(p => p.includes('autostart=true'));
+    assert.ok(programs.length >= 4);
+    for (const p of programs) assert.match(p, /^startretries=1000$/m);
+  });
+
+  it('when an image is built, then no .env file is in it', () => {
+    const ignored = read('.dockerignore').split('\n');
+    for (const dir of ['veriscope_ta_dashboard', 'veriscope_ta_node']) assert.ok(ignored.includes(`${dir}/.env`), dir);
+    assert.doesNotMatch(read('veriscope_ta_dashboard/docker/8.0/Dockerfile'), /^COPY .*\.env/m);
+  });
+
+  it('when Nethermind is upgraded with Ansible, then the chain stays and the download comes first', () => {
+    const play = read('infra/configure/playbooks/upgrade-nethermind.yaml');
+    const deleted = [...play.matchAll(/path: "?([^"\n]+)"?\n\s+state: absent/g)].map(m => m[1]);
+    assert.deepEqual(deleted, ['{{ nm_root }}/plugins', '{{ nm_download.path }}']);
+    assert.ok(play.indexOf('get_url') < play.indexOf('state: stopped'));
+    const restore = read('infra/configure/playbooks/nm-maintenance/restore-nethermind-db.yaml');
+    assert.ok(restore.indexOf('tar -tzf') > 0 && restore.indexOf('tar -tzf') < restore.indexOf('nethermind_db"'));
+  });
+
+  it('when a yes/no setting is given on the command line, then "false" means no', () => {
+    const play = read('infra/configure/playbooks/upgrade-system.yaml');
+    const lines = play.split('\n').filter(l => /^\s+(when|ignore_errors):/.test(l) || l.includes('{{'));
+    assert.ok(lines.length > 15);
+    for (const line of lines) {
+      const code = line.replace(/-e \w+=\w+|system_reboot=false/g, '');
+      assert.doesNotMatch(code, /\b(system_reboot|kernel_from_proposed|apply_tcp_mitigation)\b(?! \| bool)/, line);
+    }
+  });
+
+  it('when large files are uploaded to an Ansible server, then nginx and PHP accept them', () => {
+    assert.match(read('infra/configure/playbooks/templates/ta-dashboard.conf.j2'), /client_max_body_size 128M;/);
+    assert.match(read('infra/configure/playbooks/setup-nginx.yaml'), /upload_max_filesize = 128M/);
+  });
+
+  it('when a bare metal step fails, then the later ones do not run', () => {
+    const steps = blocks.find(b => b.includes('artisan migrate --force'));
+    const run = spawnSync('bash', ['-c', `systemctl() { :; }; cd() { :; }; sudo() { [[ "$*" != *"composer install"* ]] || return 1; echo "$*"; }\n${steps}`], { encoding: 'utf8' });
+    assert.match(run.stdout, /npm ci[\s\S]*STOPPED/);
+    assert.doesNotMatch(run.stdout, /migrate/);
+  });
+
+  it('when the sample inventory is copied, then it has no password', () => {
+    assert.doesNotMatch(read('infra/configure/inventory/sample-veriscope-nodes.yaml'), /^\s*password:/m);
   });
 });

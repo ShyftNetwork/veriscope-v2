@@ -78,6 +78,47 @@ static_nodes() {
     equal "$(cat /opt/nm/static-nodes.json)" '["enode://kept"]' "static nodes"
 }
 
+second_kernel_run() {
+    old_server
+    source "$REPO/scripts/modules/system-updates.sh"
+    apt-get() { :; }; sysctl() { :; }; fix_apt_sources() { :; }; ls() { echo /boot/vmlinuz-6.8.0-149-generic; }
+    detect_kernel_meta_package() { echo linux-image-generic; }; lsb_release() { echo noble; }; kernel_fragnesia_status() { echo ok; }
+    # As setup-vasp.sh runs it: set -e, and not inside a condition, which would turn that off
+    ( set -e; KERNEL_FROM_PROPOSED=yes APPLY_TCP_MITIGATION=yes SYSTEM_REBOOT=no; upgrade_system ) > out 2>&1
+    equal "$?" 0 "exit status"
+    has "$(cat out)" "already at the -proposed version"
+    has "$(cat out)" "sysctl mitigation"
+}
+
+certificate_renewal() {
+    old_server
+    source "$REPO/scripts/modules/ssl.sh"
+    echo '5 4 * * * /root/my-own-job' > cron
+    crontab() { if [ "$1" = -l ]; then cat "$DIR_TEST/cron"; else cat > "$DIR_TEST/cron.new"; mv "$DIR_TEST/cron.new" "$DIR_TEST/cron"; fi; }
+    setup_auto_renewal > /dev/null; setup_auto_renewal > /dev/null
+    equal "$(grep -c renew-veriscope-ssl cron)" 1 "renewal entries after two runs"
+    has "$(cat cron)" my-own-job
+    bash -n /usr/local/bin/renew-veriscope-ssl.sh || die "not valid"
+    has "$(sed -n '/^full_install()/,/^}/p' "$REPO/scripts/setup-vasp.sh")" setup_auto_renewal
+}
+
+ansible_static_nodes() {
+    mkdir bin nm; echo '["enode://old@1.1.1.1:30303"]' > nm/static-nodes.json
+    run() { PATH=$PWD/bin:$PATH NM_ROOT=$PWD/nm ETHSTATS_GET_ENODES=ws://x bash "$REPO/infra/configure/playbooks/scripts/refresh-static-nodes-from-ethstats.sh" > out 2>&1; }
+    local reply
+    for reply in 'exit 1' 'exit 0' "echo '{\"emit\":[\"enode\",{\"nodes\":[]}]}'"; do
+        printf '#!/bin/bash\n%s\n' "$reply" > bin/wscat; chmod +x bin/wscat
+        run || die "exit $? for: $reply"
+        equal "$(jq -c . nm/static-nodes.json)" '["enode://old@1.1.1.1:30303"]' "nodes after '$reply'"
+    done
+    cat > bin/wscat <<'W'
+#!/bin/bash
+echo '{"emit":["ready",{"nodes":[{"info":{"contact":"enode://a@2.2.2.2:30303"}},{"info":{"contact":"enode://b@3.3.3.3:30303"}},{"info":{"contact":"none"}}]}]}'
+W
+    run || die "exit $?"
+    equal "$(jq -c . nm/static-nodes.json)" '["enode://a@2.2.2.2:30303","enode://b@3.3.3.3:30303"]' "new nodes"
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     echo "Bare metal server"
     scenario "Given a live signing key, when the key step runs again, then the key stays and is not printed" keeps_the_signing_key
@@ -86,5 +127,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     scenario "Given an old install, when service files are updated twice, then ports, restarts, nginx and permissions are right" service_files
     scenario "Given a 1.25 Nethermind config, when it is migrated, then sealing stays on and discovery is off" nethermind_config
     scenario "Given a stats server that does not answer, when static nodes refresh, then the old list stays" static_nodes
+    scenario "Given a kernel that is already current, when upgrading the system again, then the other steps still run" second_kernel_run
+    scenario "Given a server with its own cron jobs, when renewal is set up twice, then there is one entry and the others stay" certificate_renewal
+    scenario "Given an Ansible server, when ethstats gives no nodes, then the old static nodes stay" ansible_static_nodes
     finish
 fi
