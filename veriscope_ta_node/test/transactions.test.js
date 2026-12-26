@@ -29,6 +29,33 @@ test('when the stored number is wrong or gone, the chain decides', async () => {
   assert.equal(s.m.get('nonceCount_A'), 10);
 });
 
+test('when another process takes the number first, the next one is used', async () => {
+  // As the chain does it: a number can be used once. All read the stored number at the same time.
+  const s = store([['nonceCount_A', 3]]);
+  const used = new Set([0, 1, 2]);
+  const node = { getTransactionCount: async () => used.size };
+  const send = async n => {
+    await new Promise(setImmediate);
+    if (used.has(n)) throw Object.assign(new Error('nonce too low'), { code: 'NONCE_EXPIRED' });
+    used.add(n);
+    return n;
+  };
+  const sent = await Promise.all([1, 2, 3].map(() => sendWithNonce(s, node, 'A', send)));
+  assert.deepEqual(sent.sort(), [3, 4, 5]);
+});
+
+test('another error is not tried again', async () => {
+  let calls = 0;
+  await assert.rejects(sendWithNonce(store([['nonceCount_A', 3]]), chain(9), 'A', async () => { calls++; throw new Error('reverted, transaction={ "nonce": 3 }'); }));
+  assert.equal(calls, 1);
+});
+
+test('when Redis stops right after sending, the transaction still counts as sent', async () => {
+  const s = store([['nonceCount_A', 3]]);
+  s.set = async () => { throw new Error('Redis is away'); };
+  assert.equal(await sendWithNonce(s, chain(3), 'A', async () => 'sent'), 'sent');
+});
+
 test('when the chain cannot be reached, the number is asked again next time', async () => {
   const s = store([['nonceCount_A', 3]]);
   const down = { getTransactionCount: async () => { throw new Error('down'); } };

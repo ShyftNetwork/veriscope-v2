@@ -2,9 +2,15 @@
 
 const key = address => `nonceCount_${address}`;
 
+// The chain refused this number because another transaction already has it
+const numberIsTaken = err => ['NONCE_EXPIRED', 'REPLACEMENT_UNDERPRICED'].includes(err.code) ||
+  /nonce too low|OldNonce|ReplacementNotAllowed|replacement transaction underpriced/i
+    .test([err.shortMessage, err.error && err.error.message, err.info && err.info.error && err.info.error.message].join());
+
 // Sends one transaction with the next number (nonce) of this account. If it fails, the number
 // was not used: counting on would leave a gap, and every later transaction would wait forever.
-async function sendWithNonce(store, provider, address, send) {
+// Several processes send for the same account, so a number can be taken in the meantime.
+async function sendWithNonce(store, provider, address, send, tries = 5) {
   let nonce = await store.get(key(address));
   if (!Number.isInteger(nonce)) nonce = await provider.getTransactionCount(address, 'pending');
   let result;
@@ -14,9 +20,13 @@ async function sendWithNonce(store, provider, address, send) {
     // The chain knows which number is next. If it cannot be reached either, ask it next time.
     const next = await provider.getTransactionCount(address, 'pending').catch(() => undefined);
     if (next === undefined) await store.delete(key(address)); else await store.set(key(address), next);
+    if (tries > 1 && next !== undefined && next !== nonce && numberIsTaken(err)) {
+      return sendWithNonce(store, provider, address, send, tries - 1);
+    }
     throw err;
   }
-  await store.set(key(address), nonce + 1);
+  // It is on its way. An error here must not make the caller send it again.
+  await store.set(key(address), nonce + 1).catch(() => {});
   return result;
 }
 
