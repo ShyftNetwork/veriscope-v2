@@ -18,7 +18,9 @@ if (App::environment('new_prod')) {
 |
 */
 
-$throttleLimits = 'throttle:50,1';
+// The "api" group has its own limit. Without a name of its own, this one shares that
+// counter, every request counts twice and only 25 a minute get through.
+$throttleLimits = 'throttle:50,1,api-routes';
 if(config('app.env') == 'local') 'throttle:99999,1';
 
 Route::group(['middleware' => ['auth:api', 'shyft.revoked', $throttleLimits]], function() {
