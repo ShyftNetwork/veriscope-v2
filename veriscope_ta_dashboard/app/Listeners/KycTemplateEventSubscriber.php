@@ -8,6 +8,13 @@ use App\{TrustAnchor, SmartContractAttestation, KycTemplate};
 class KycTemplateEventSubscriber implements ShouldQueue
 {
 
+    /** Whose record a message belongs to. ENC hands over the data of the other side. */
+    private function ownerOf($invokedMethod) {
+      $beneficiary = substr($invokedMethod, 0, 2) === 'BE';
+
+      return $beneficiary !== (strpos($invokedMethod, 'ENC') !== false) ? 'BENEFICIARY' : 'ORIGINATOR';
+    }
+
     /**
      * Handle final failed events.
      */
@@ -19,7 +26,7 @@ class KycTemplateEventSubscriber implements ShouldQueue
 
         $attestation_hash = $event->payload['kycTemplate']['AttestationHash'];
         $invokedMethod = $event->meta['invokedMethod'] ? $event->meta['invokedMethod'] : false;
-        $owner = (substr($invokedMethod, 0, 2) === 'BE') ?  'BENEFICIARY': 'ORIGINATOR';
+        $owner = $this->ownerOf($invokedMethod);
 
         if($attestation_hash){
 
@@ -64,11 +71,7 @@ class KycTemplateEventSubscriber implements ShouldQueue
       $attestation_hash = $event->payload['kycTemplate']['AttestationHash'];
       $invokedMethod = $event->meta['invokedMethod'] ? $event->meta['invokedMethod'] : false;
 
-      if (strpos($invokedMethod, 'ENC') !== false) {
-        $owner = (substr($invokedMethod, 0, 2) === 'BE') ?  'ORIGINATOR': 'BENEFICIARY';
-      } else{
-        $owner = (substr($invokedMethod, 0, 2) === 'BE') ?  'BENEFICIARY': 'ORIGINATOR';
-      }
+      $owner = $this->ownerOf($invokedMethod);
 
       if($attestation_hash){
 

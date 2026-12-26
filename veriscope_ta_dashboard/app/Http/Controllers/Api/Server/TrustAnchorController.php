@@ -476,30 +476,28 @@ class TrustAnchorController extends Controller
 
           #prepare the template
           $kt = KycTemplate::where(['attestation_hash' => $attestation_hash, 'system_ta_account' => $ta->account_address])->firstOrFail();
-          $trustAnchorType = $kt->getUserType();
 
           try {
 
-            if($trustAnchorType === 'BENEFICIARY') {
-              //Transition Step 1: BE_DATA_FAILED
-              if($kt->webhook_status()->is('BE_DATA_FAILED') && $kt->webhook_status()->canBe('BE_DATA_SENT')){
-               DataExternalJob::dispatch($kt, 'BE_DATA');
-              }
-              //Transition Step 2: BE_KYC_FAILED
-              if($kt->webhook_status()->is('BE_KYC_FAILED') && $kt->webhook_status()->canBe('BE_KYC_SENT')){
-               DataExternalJob::dispatch($kt, 'BE_KYC');
-              }
+            $webhook = (string) $kt->webhook_status;
+            $ivms = (string) $kt->ivms_status;
 
-            }elseif($trustAnchorType === 'ORIGINATOR') {
-              //Transition Step 1: OR_DATA_FAILED
-              if($kt->webhook_status()->was('OR_DATA_FAILED') && $kt->webhook_status()->canBe('OR_DATA_SENT')){
-               DataExternalJob::dispatch($kt,'OR_DATA');
+            if (str_ends_with($webhook, '_REQ_FAILED')) {
+              DataInternalJob::dispatch($kt, substr($webhook, 0, -7));
+            } elseif (str_ends_with($webhook, '_FAILED')) {
+              DataExternalJob::dispatch($kt, substr($webhook, 0, -7));
+            } else {
+              // Earlier versions could leave our KYC data unsent
+              $side = $kt->getUserType() === 'BENEFICIARY' ? 'BE' : 'OR';
+              $answer = $kt->status()->snapshotWhen("{$side}_KYC_UPDATE");
+              $sent = $kt->webhook_status()->snapshotWhen("{$side}_KYC_SENT");
+              if ($answer && (!$sent || $sent->id < $answer->id)) {
+                DataExternalJob::dispatch($kt, "{$side}_KYC");
               }
-              //Transition Step 2: OR_KYC_FAILED
-              if($kt->webhook_status()->is('OR_KYC_FAILED') && $kt->webhook_status()->canBe('OR_KYC_SENT')){
-               DataExternalJob::dispatch($kt,'OR_KYC');
-              }
+            }
 
+            if (str_ends_with($ivms, '_FAILED')) {
+              DataInternalIVMSJob::dispatch($kt, substr($ivms, 0, -7));
             }
 
             return response()->json($kt);

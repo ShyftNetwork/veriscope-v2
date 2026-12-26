@@ -21,42 +21,44 @@ class WebhookStatusStateMachine extends StateMachine
 
     public function transitions(): array
     {
+        // An operator or partner can answer before their "received" is recorded here, or although
+        // the message counted as failed. The answer shows that they have it, so go on from there.
         return [
 
-          'START' => ['BE_DATA_SENT','OR_DATA_REQ_SENT'],
+          'START' => ['BE_DATA_SENT','OR_DATA_REQ_SENT','OR_DATA_SENT'],
           // BE_TA_VERIFIED -> BENEFICIARY DATA (This is when benificiary send over data to the originator)
-          'BE_DATA_SENT' => ['BE_DATA_FAILED','BE_DATA_RECEIVED'],
-          'BE_DATA_FAILED' => ['BE_DATA_SENT'],
+          'BE_DATA_SENT' => ['BE_DATA_FAILED','BE_DATA_RECEIVED','BE_KYC_REQ_SENT','BE_KYC_SENT'],
+          'BE_DATA_FAILED' => ['BE_DATA_SENT','BE_KYC_REQ_SENT','BE_KYC_SENT'],
           // BE_TA_VERIFIED -> ORIGINATOR DATA (This is when the originator has received the benificiary data we send a webhook call to originator backend system)
-          'OR_DATA_REQ_SENT' => ['OR_DATA_REQ_FAILED','OR_DATA_REQ_RECEIVED'],
-          'OR_DATA_REQ_FAILED' => ['OR_DATA_REQ_SENT'],
+          'OR_DATA_REQ_SENT' => ['OR_DATA_REQ_FAILED','OR_DATA_REQ_RECEIVED','OR_DATA_SENT'],
+          'OR_DATA_REQ_FAILED' => ['OR_DATA_REQ_SENT','OR_DATA_SENT'],
           'OR_DATA_REQ_RECEIVED' => ['OR_DATA_SENT'],
           // OR_TA_VERIFIED -> ORIGINATOR DATA (This is when originator send over data to the benificiary)
           'OR_DATA_SENT' => ['OR_DATA_RECEIVED','OR_DATA_FAILED'],
           'OR_DATA_FAILED' => ['OR_DATA_SENT'],
 
 
-          'BE_DATA_RECEIVED' => ['BE_KYC_REQ_SENT'],
-          'BE_KYC_REQ_SENT' => ['BE_KYC_REQ_FAILED','BE_KYC_REQ_RECEIVED'],
-          'BE_KYC_REQ_FAILED' => ['BE_KYC_REQ_SENT'],
+          'BE_DATA_RECEIVED' => ['BE_KYC_REQ_SENT','BE_KYC_SENT'],
+          'BE_KYC_REQ_SENT' => ['BE_KYC_REQ_FAILED','BE_KYC_REQ_RECEIVED','BE_KYC_SENT'],
+          'BE_KYC_REQ_FAILED' => ['BE_KYC_REQ_SENT','BE_KYC_SENT'],
           //BENEFICIARY KYC DATA (This is when benificiary send over kyc to the originator)
           'BE_KYC_REQ_RECEIVED' => ['BE_KYC_SENT'],
-          'BE_KYC_SENT' => ['BE_KYC_RECEIVED','BE_KYC_FAILED'],
-          'BE_KYC_FAILED' => ['BE_KYC_SENT'],
+          'BE_KYC_SENT' => ['BE_KYC_RECEIVED','BE_KYC_FAILED','BE_KYC_REQ_SENT'],
+          'BE_KYC_FAILED' => ['BE_KYC_SENT','BE_KYC_REQ_SENT'],
           // Requested KYC if Rejected
-          'BE_KYC_RECEIVED' => ['BE_KYC_REQ_SENT'],
+          'BE_KYC_RECEIVED' => ['BE_KYC_REQ_SENT','BE_KYC_SENT'],
 
 
           //ORIGINATOR KYC DATA (This is when originator send over kyc to the benificiary)
           'OR_DATA_RECEIVED' => ['OR_KYC_REQ_SENT','OR_KYC_SENT'],
-          'OR_KYC_REQ_SENT' => ['OR_KYC_REQ_FAILED','OR_KYC_REQ_RECEIVED'],
-          'OR_KYC_REQ_FAILED' => ['OR_KYC_REQ_SENT'],
+          'OR_KYC_REQ_SENT' => ['OR_KYC_REQ_FAILED','OR_KYC_REQ_RECEIVED','OR_KYC_SENT'],
+          'OR_KYC_REQ_FAILED' => ['OR_KYC_REQ_SENT','OR_KYC_SENT'],
 
           'OR_KYC_REQ_RECEIVED' => ['OR_KYC_SENT'],
-          'OR_KYC_SENT' => ['OR_KYC_RECEIVED','OR_KYC_FAILED'],
-          'OR_KYC_FAILED' => ['OR_KYC_SENT'],
+          'OR_KYC_SENT' => ['OR_KYC_RECEIVED','OR_KYC_FAILED','OR_KYC_REQ_SENT'],
+          'OR_KYC_FAILED' => ['OR_KYC_SENT','OR_KYC_REQ_SENT'],
           // Requested KYC if Rejected
-          'OR_KYC_RECEIVED' => ['OR_KYC_REQ_SENT']
+          'OR_KYC_RECEIVED' => ['OR_KYC_REQ_SENT','OR_KYC_SENT']
         ];
     }
 

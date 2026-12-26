@@ -57,6 +57,9 @@ class DataInternalIVMSJob implements ShouldQueue
 
       if ( !empty($webhook_url->value) && !empty($webhook_secret->value) )
       {
+        // First, so that a quick answer finds it
+        $this->model->ivms_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
+
         WebhookCall::create()
         ->url($webhook_url->value)
         ->meta(['invokedMethod' => $this->invokedMethod, 'hasState' => true])
@@ -67,10 +70,12 @@ class DataInternalIVMSJob implements ShouldQueue
         ->useSecret($webhook_secret->value)
         ->dispatch();
 
-        $this->model->ivms_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
 
       } else {
-         new \Exception("Missing webhook_url or webhook_secret");
+         // Record it as failed, so that it shows and retry_kyc_template can send it later
+         Log::error("{$this->invokedMethod} not sent: webhook_url or webhook_secret is not set (Constants page)");
+         $this->model->ivms_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
+         $this->model->ivms_status()->transitionTo($to = "{$this->invokedMethod}_FAILED");
       }
 
 

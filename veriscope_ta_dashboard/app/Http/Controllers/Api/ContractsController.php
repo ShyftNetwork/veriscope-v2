@@ -68,7 +68,7 @@ class ContractsController extends Controller
 
 
         $user = User::find($id);
-        $ta = TrustAnchor::where('account_address', $input['account'])->firstOrFail();
+        $ta = TrustAnchor::where('user_id', $id)->where('account_address', $input['account'])->firstOrFail();
 
         if ($input['legal_person_name']) {
             $ta->legal_person_name = $input['legal_person_name'];
@@ -280,7 +280,7 @@ class ContractsController extends Controller
         $role = 'beneficiaryVASP';
         $mockData = "'beneficiary':{'beneficiaryPersons':[{'naturalPerson':{'name':{'nameIdentifier':[{'primaryIdentifier':'Felix','secondaryIdentifier':'Bailey','nameIdentifierType':'LEGL'}]},'geographicAddress':[{'addressType':'HOME','streetName':'Potential Street','townLocationName':'Brooklyn','districtName':'Brooklyn','buildingNumber':'123','buildingName':'Cheese Hut','postcode':'91361','townName':'Thousand Oaks','countrySubDivision':'California','country':'US'}],'customerIdentification':'0xA3a8C1C840A8C2049472065b2664E01E0e8A8b67','dateAndPlaceOfBirth':{'dateOfBirth':'1984-01-14','placeOfBirth':'Estonia'},'countryOfResidence':'CA'}}],'accountNumber':['0xb532cCA105f966a76C3826451818b55fB2190933']},";
 
-        $trust_anchors = TrustAnchor::where('account_address', $inputTA)->first()->toArray();
+        $trust_anchors = TrustAnchor::where('user_id', $id)->where('account_address', $inputTA)->firstOrFail()->toArray();
 
         foreach($trust_anchors as $index => $value){
 
@@ -440,6 +440,7 @@ class ContractsController extends Controller
       $input = $request->all();
       $user = User::find($id);
       $status = 'Failed';
+      TrustAnchor::where('user_id', $id)->where('account_address', $input['account'] ?? null)->firstOrFail();
 
       try{
         $account = $input['account'];
@@ -499,6 +500,9 @@ class ContractsController extends Controller
         $user = User::findOrFail($id);
 
         $input = $request->all();
+
+        TrustAnchorUser::whereIn('trust_anchor_id', TrustAnchor::where('user_id', $id)->select('id'))
+            ->findOrFail($input['trust_anchor_user_id'] ?? null);
 
         $crypto_address = new TrustAnchorUserCryptoAddress($input);
 

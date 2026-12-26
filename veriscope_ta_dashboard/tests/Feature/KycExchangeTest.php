@@ -206,4 +206,118 @@ class KycExchangeTest extends TestCase
         $this->assertNotSame(200, $response->status());
         $this->assertSame(0, KycTemplate::count());
     }
+
+    /** Operator messages wait here until they are let through */
+    private function hold_messages_to_the_operator(): \Closure
+    {
+        $listener = app(\App\Listeners\KycTemplateEventSubscriber::class);
+        $event = \Spatie\WebhookServer\Events\WebhookCallSucceededEvent::class;
+        $held = [];
+        $handler = function ($e) use (&$held, $listener) {
+            str_contains($e->meta['invokedMethod'], '_REQ') ? $held[] = $e : $listener->handleSucceeded($e);
+        };
+        \Illuminate\Support\Facades\Event::forget($event);
+        \Illuminate\Support\Facades\Event::listen($event, $handler);
+
+        return function () use (&$held, $listener) {
+            foreach (array_splice($held, 0) as $e) {
+                $listener->handleSucceeded($e);
+            }
+        };
+    }
+
+    public function test_given_answers_that_come_before_received_is_recorded_then_the_kyc_data_is_still_sent_once(): void
+    {
+        $release = $this->hold_messages_to_the_operator();
+        [$sender, $receiver] = $this->both_send_their_kyc_data();
+        $release();
+        $this->deliver();
+
+        $this->assertSame(['OR_KYC_RECEIVED', 'BE_KYC_RECEIVED'], [$this->record('sender')->webhook_status, $this->record('receiver')->webhook_status]);
+        $this->assertSame($receiver, $this->read_as('sender', $this->record('sender')->beneficiary_kyc));
+        $this->assertSame($sender, $this->read_as('receiver', $this->record('receiver')->sender_kyc));
+        foreach (['BE_KYC', 'OR_KYC'] as $message) {
+            $this->assertCount(1, Bus::dispatched(SafeWebhookJob::class, fn ($job) => $job->meta['invokedMethod'] === $message));
+        }
+    }
+
+    private function fail_messages(string $method): void
+    {
+        $this->app->bind(Client::class, fn ($app, $with) => new Client([
+            'handler' => HandlerStack::create(function ($request) use ($method) {
+                $message = json_decode((string) $request->getBody(), true);
+                if ((string) $request->getUri() === self::PARTNER) {
+                    $this->partnerMessages[] = $message;
+                }
+
+                return Create::promiseFor(new Response($message['eventType'] === $method ? 500 : 200));
+            }),
+        ] + ($with['config'] ?? [])));
+        // One attempt is enough here
+        config(['webhook-server.tries' => 1]);
+    }
+
+    private function retry(string $side): void
+    {
+        Passport::actingAs($this->operator);
+        $this->putJson('/api/v1/server/retry_kyc_template', ['attestation_hash' => $this->attestation, 'ta_account' => $this->people[$side]['anchor']['address']])->assertOk();
+        $this->deliver();
+    }
+
+    public function test_given_a_request_to_the_operator_that_failed_when_retried_then_it_is_sent_again(): void
+    {
+        $this->fail_messages('BE_KYC_REQ');
+        $this->when('receiver');
+        $this->when('sender');
+        $this->assertSame('BE_KYC_REQ_FAILED', $this->record('receiver')->webhook_status);
+
+        $this->fail_messages('none');
+        $this->retry('receiver');
+        $this->assertSame('BE_KYC_REQ_RECEIVED', $this->record('receiver')->webhook_status);
+    }
+
+    public function test_given_received_kyc_data_that_did_not_reach_the_operator_when_retried_then_it_is_sent_again(): void
+    {
+        $this->fail_messages('BE_ENC');
+        $this->both_send_their_kyc_data();
+        $this->assertSame(['BE_ENC_FAILED', 'OR_ENC_RECEIVED'], [$this->record('sender')->ivms_status, $this->record('receiver')->ivms_status]);
+
+        $this->fail_messages('none');
+        $this->retry('sender');
+        $this->assertSame('BE_ENC_RECEIVED', $this->record('sender')->ivms_status);
+    }
+
+    public function test_given_no_webhook_address_when_it_is_set_later_then_a_retry_sends_the_message(): void
+    {
+        DB::table('constants')->where('name', 'webhook_url')->update(['value' => '']);
+        $this->when('receiver');
+        $this->assertSame('OR_DATA_REQ_FAILED', $this->record('sender')->webhook_status);
+
+        DB::table('constants')->where('name', 'webhook_url')->update(['value' => self::OPERATOR]);
+        $this->retry('sender');
+        $this->assertSame('OR_DATA_REQ_RECEIVED', $this->record('sender')->webhook_status);
+    }
+
+    public function test_given_kyc_data_that_an_earlier_version_left_unsent_when_retried_then_it_is_sent(): void
+    {
+        $this->both_send_their_kyc_data();
+        $record = $this->record('receiver');
+        DB::table('state_histories')->where(['model_id' => $record->id, 'field' => 'webhook_status'])->whereIn('to', ['BE_KYC_SENT', 'BE_KYC_RECEIVED'])->delete();
+        DB::table('kyc_templates')->where('id', $record->id)->update(['webhook_status' => 'BE_KYC_REQ_RECEIVED']);
+
+        $this->retry('receiver');
+        $this->assertSame('BE_KYC_RECEIVED', $this->record('receiver')->webhook_status);
+        $this->retry('receiver');
+        $this->assertCount(2, Bus::dispatched(SafeWebhookJob::class, fn ($job) => $job->meta['invokedMethod'] === 'BE_KYC'), 'one per send, none for the second retry');
+    }
+
+    public function test_given_data_rejected_with_a_request_for_new_data_when_answered_then_the_new_data_arrives(): void
+    {
+        $this->both_send_their_kyc_data();
+        $this->when('sender', ['ivms_state_code' => '0307']);
+        $this->assertSame('BE_KYC_REQ_RECEIVED', $this->record('receiver')->webhook_status);
+
+        $this->when('receiver', ['ivms_encrypt' => $this->encrypted_for('sender', 'better data')]);
+        $this->assertSame('better data', $this->read_as('sender', $this->record('sender')->beneficiary_kyc));
+    }
 }

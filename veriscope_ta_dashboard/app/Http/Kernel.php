@@ -71,6 +71,8 @@ class Kernel extends HttpKernel
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'role' => \HttpOz\Roles\Middleware\VerifyRole::class,
         'group' => \HttpOz\Roles\Middleware\VerifyGroup::class,
+        'own.id' => \App\Http\Middleware\OwnUserId::class,
+        'admin.only' => \App\Http\Middleware\AdminOnly::class,
         'shyft.revoked' => \App\Http\Middleware\RedirectIfAccessRevoked::class,
         'force.dashboard' => \App\Http\Middleware\RedirectAuthToDashboard::class,
         'check.signature' => \App\Http\Middleware\CheckSignature::class,

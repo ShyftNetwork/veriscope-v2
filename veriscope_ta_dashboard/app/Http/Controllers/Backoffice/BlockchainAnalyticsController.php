@@ -45,7 +45,7 @@ class BlockchainAnalyticsController extends Controller
     
     public function blockchainAnalyticsSettings() {
 
-        $providers = BlockchainAnalyticsProvider::orderBy('id')->get()->toArray();
+        $providers = BlockchainAnalyticsProvider::orderBy('id')->get()->makeVisible(['key', 'secret_key'])->toArray();
         $blockchain_urls = config('blockchain_analytics_url');
 
         foreach($providers as $index => $value){
