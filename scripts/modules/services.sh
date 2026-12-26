@@ -7,6 +7,55 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/helpers.sh"
 
 # ============================================================================
+# SERVICE FILES AND PERMISSIONS
+# ============================================================================
+
+# Bring service files from earlier installs up to date
+fix_service_units() {
+    local svc
+    for svc in ta-node-1 ta-wss horizon; do
+        [ -s "/etc/systemd/system/$svc.service" ] || continue
+        # Without a pause systemd gives up after 5 quick failures
+        grep -q '^RestartSec=' "/etc/systemd/system/$svc.service" || \
+            portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' "/etc/systemd/system/$svc.service"
+    done
+    # Earlier installs listened on all addresses. Browsers reach it through nginx.
+    if [ -s /etc/systemd/system/ta-wss.service ]; then
+        portable_sed 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
+    fi
+    systemctl daemon-reload
+}
+
+fix_dashboard_permissions() {
+    # Files made by the website must stay writable for the services, like the log and cache.
+    # Before the permissions below, so those also repair files made earlier.
+    mkdir -p /etc/systemd/system/php8.4-fpm.service.d
+    printf '[Service]\nUMask=0002\n' >/etc/systemd/system/php8.4-fpm.service.d/umask.conf
+    systemctl daemon-reload
+    systemctl restart php8.4-fpm
+
+    pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
+    chown -R $SERVICE_USER ./storage
+    chgrp -R www-data ./
+    chmod -R 0770 ./storage
+    chmod -R g+s ./
+    # The signing key and passwords: only for the services and PHP
+    chown $SERVICE_USER:www-data .env ../veriscope_ta_node/.env
+    chmod 640 .env ../veriscope_ta_node/.env
+    popd >/dev/null
+}
+
+# For an upgrade in place (UPGRADE.md): settings that the new code alone does not change
+update_service_files() {
+    fix_service_units
+    fix_dashboard_permissions
+    systemctl enable nethermind 2>/dev/null || true
+    # Earlier versions could leave this readable for root only, and then Nethermind has no peers
+    if [ -f "$NETHERMIND_DEST/static-nodes.json" ]; then chmod 644 "$NETHERMIND_DEST/static-nodes.json"; fi
+    echo_info "Service files and permissions are up to date"
+}
+
+# ============================================================================
 # NODE.JS APPLICATION
 # ============================================================================
 
@@ -21,14 +70,12 @@ install_or_update_nodejs() {
 
     if ! test -s "/etc/systemd/system/ta-node-1.service"; then
         echo_info "Installing systemd service: ta-node-1"
-        cp scripts-v2/ta-node-1.service /etc/systemd/system/
+        cp scripts/ta-node-1.service /etc/systemd/system/
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-node-1.service
         systemctl daemon-reload
         systemctl enable ta-node-1
     fi
-    # Older installs: without a pause systemd gives up after 5 quick failures
-    grep -q '^RestartSec=' /etc/systemd/system/ta-node-1.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-node-1.service
-    systemctl daemon-reload
+    fix_service_units
 
     systemctl restart ta-node-1
 
@@ -79,38 +126,21 @@ full_laravel_setup() {
         su $SERVICE_USER -c "php artisan passportenv:link"
     fi
 
-    # Files made by the website must stay writable for the services, like the log and cache.
-    # Before the permissions below, so those also repair files made earlier.
-    mkdir -p /etc/systemd/system/php8.4-fpm.service.d
-    printf '[Service]\nUMask=0002\n' >/etc/systemd/system/php8.4-fpm.service.d/umask.conf
-    systemctl daemon-reload
-    systemctl restart php8.4-fpm
-
-    chgrp -R www-data ./
-    chmod -R 0770 ./storage
-    chmod -R g+s ./
-    # The signing key and passwords: only for the services and PHP
-    chown $SERVICE_USER:www-data .env ../veriscope_ta_node/.env
-    chmod 640 .env ../veriscope_ta_node/.env
-
     popd >/dev/null
+
+    fix_dashboard_permissions
 
     if ! test -s "/etc/systemd/system/ta.service"; then
         echo_info "Installing systemd services: ta, ta-wss, ta-schedule"
-        cp scripts-v2/ta-schedule.service /etc/systemd/system/
-        cp scripts-v2/ta-wss.service /etc/systemd/system/
-        cp scripts-v2/ta.service /etc/systemd/system/
+        cp scripts/ta-schedule.service /etc/systemd/system/
+        cp scripts/ta-wss.service /etc/systemd/system/
+        cp scripts/ta.service /etc/systemd/system/
 
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-schedule.service
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-wss.service
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta.service
     fi
-    # Older installs listened on all addresses. Browsers reach it through nginx.
-    portable_sed 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
-    # Older installs: without a pause systemd gives up after 5 quick failures
-    grep -q '^RestartSec=' /etc/systemd/system/ta-wss.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-wss.service
-
-    systemctl daemon-reload
+    fix_service_units
 
     echo_info "Starting Laravel services..."
     systemctl enable ta-schedule ta-wss ta
@@ -199,13 +229,11 @@ install_horizon() {
 
     if ! test -s "/etc/systemd/system/horizon.service"; then
         echo_info "Installing systemd service: horizon"
-        cp scripts-v2/horizon.service /etc/systemd/system/
+        cp scripts/horizon.service /etc/systemd/system/
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/horizon.service
     fi
-    # Older installs: without a pause systemd gives up after 5 quick failures
-    grep -q '^RestartSec=' /etc/systemd/system/horizon.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/horizon.service
+    fix_service_units
 
-    systemctl daemon-reload
     systemctl enable horizon
     systemctl restart horizon
 
@@ -335,7 +363,12 @@ install_redis() {
     fi
 
     # Install Redis 8 (package is 'redis' on packages.redis.io; service is redis-server)
-    DEBIAN_FRONTEND=noninteractive apt-get -y install redis
+    # Keep the edited redis.conf without asking, but not the separate bloom module that the
+    # older script added: Redis 8 has its own and does not start with both.
+    if [ -f "$REDIS_CONF" ]; then
+        portable_sed '/^loadmodule .*redisbloom/d' "$REDIS_CONF"
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install redis
     local installed
     installed=$(redis-server --version 2>/dev/null | sed -E 's/.*v=([0-9.]+).*/\1/')
     if [ -z "$installed" ] || ! version_ge "$installed" "$REDIS_MIN_VERSION"; then

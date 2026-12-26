@@ -52,7 +52,7 @@ The `infra-v2/` directory contains updated Ansible playbooks, CloudFormation tem
 - **Benefits**:
   - Latest stable Nethermind release
   - Improved performance and bug fixes
-  - Consistent with docker compose and scripts-v2 deployments
+  - Consistent with docker compose and scripts deployments
 
 ### 4. Nethermind v1.25.4 Configuration Template
 
@@ -104,7 +104,7 @@ The `infra-v2/` directory contains updated Ansible playbooks, CloudFormation tem
 ### 7. Redis 8 (replaces Redis Stack) and Redis authentication
 
 **Files**: `configure/playbooks/install-redis.yaml` (both trees), `inventory/group_vars/all.yaml`,
-`scripts-v2/modules/services.sh`, `docker-compose.yml`, `docker-scripts/modules/database.sh`
+`scripts/modules/services.sh`, `docker-compose.yml`, `docker-scripts/modules/database.sh`
 
 - Redis Stack 7.2 is end of life and has no fix for the May 2026 RESTORE and
   RedisBloom remote code execution advisories (CVE-2026-23479, 25243, 25588,
@@ -125,7 +125,7 @@ The `infra-v2/` directory contains updated Ansible playbooks, CloudFormation tem
 
 ### 8. TLS hardening, nginx, PostgreSQL 17 and Node pins
 
-- Nginx configs (`scripts-v2/modules/nginx.sh`, `templates/ta-dashboard.conf.j2`
+- Nginx configs (`scripts/modules/nginx.sh`, `templates/ta-dashboard.conf.j2`
   in both trees) now allow only TLS 1.2 and 1.3 with a modern cipher list and
   send HSTS. TLS 1.0 and 1.1 were previously enabled.
 - Docker: `nginx:1.30.6-alpine` (26 nginx advisories in 2026, one exploited),
@@ -140,7 +140,7 @@ The `infra-v2/` directory contains updated Ansible playbooks, CloudFormation tem
 ### 9. Nethermind 1.39.3, TA node dependency migration, certbot
 
 - **Nethermind 1.25.4 -> 1.39.3** (`target_nethermind_version`, new template
-  `templates/nm-config/v1.39.3/config.cfg.j2`, `scripts-v2/setup-vasp.sh`,
+  `templates/nm-config/v1.39.3/config.cfg.j2`, `scripts/setup-vasp.sh`,
   `docker-compose.yml`). 1.39.3 is flagged mandatory by Nethermind. Existing
   nodes keep their hash-scheme state DB; no resync is required. Three config
   keys moved and must be migrated or a sealer silently stops sealing:
@@ -223,7 +223,7 @@ The `infra-v2/` directory contains updated Ansible playbooks, CloudFormation tem
 ## Benefits of infra-v2/
 
 1. **Simplified Deployment**: No manual RedisBloom compilation
-2. **Version Consistency**: Matches docker-compose.yml and scripts-v2 versions
+2. **Version Consistency**: Matches docker-compose.yml and scripts versions
 3. **Improved Reliability**: Version locking prevents unexpected updates
 4. **Better Maintainability**: Clearer structure with deprecation notices
 5. **Feature Parity**: Consistent versions across all deployment methods
@@ -272,4 +272,4 @@ For issues or questions about infra-v2:
 ---
 
 **Last Updated**: 2025-11-13
-**Compatible With**: scripts-v2, docker-compose.yml (version-locked deployments)
+**Compatible With**: scripts, docker-compose.yml (version-locked deployments)

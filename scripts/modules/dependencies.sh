@@ -78,8 +78,8 @@ refresh_dependencies() {
 	fi
 
 	# Setup cron jobs
-	cp scripts-v2/ntpdate /etc/cron.daily/
-	cp scripts-v2/journald /etc/cron.daily/
+	cp scripts/ntpdate /etc/cron.daily/
+	cp scripts/journald /etc/cron.daily/
 	chmod +x /etc/cron.daily/journald
 	chmod +x /etc/cron.daily/ntpdate
 

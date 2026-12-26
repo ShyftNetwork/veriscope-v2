@@ -216,14 +216,16 @@ sudo -u $RUN_AS npm run prod
 sudo -u $RUN_AS php artisan migrate --force
 sudo -u $RUN_AS php artisan optimize:clear
 
-# The signing key and passwords: only for the services and PHP
-chown $RUN_AS:www-data .env ../veriscope_ta_node/.env
-chmod 640 .env ../veriscope_ta_node/.env
+# File permissions, and services that start again by themselves
+/opt/veriscope/scripts/setup-vasp.sh update_service_files
 
-systemctl restart php8.4-fpm ta ta-wss ta-schedule horizon ta-node-1
+systemctl restart ta ta-wss ta-schedule horizon ta-node-1
 ```
 
 If `git pull` stops, see [If `git pull` stops](#if-git-pull-stops).
+
+There is now one bare metal setup script, `scripts/setup-vasp.sh`. The numbers in its menu
+changed, so read the menu before you choose. `q` quits, and `st` stops the services.
 
 #### Ansible
 
@@ -368,8 +370,7 @@ Older versions could leak all of these. Finish step 3 first.
 | Install | How |
 |---|---|
 | Docker | `./docker-scripts/setup-docker.sh regenerate-webhook-secret` |
-| `scripts` | `sudo scripts/setup-vasp.sh`, option 10 |
-| `scripts-v2` | `sudo scripts-v2/setup-vasp.sh`, option 16 |
+| Bare metal | `sudo scripts/setup-vasp.sh regenerate_webhook_secret` |
 
 On bare metal, then run `systemctl restart ta ta-wss ta-schedule horizon ta-node-1`.
 

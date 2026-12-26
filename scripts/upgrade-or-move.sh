@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bare metal: explain how to upgrade a node or move it to a new server, and start the
-# export if asked. Both setup-vasp.sh menus open this.
+# export if asked. The setup-vasp.sh menu opens this.
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 echo "How do you want to upgrade this node?"

@@ -1,28 +1,68 @@
 #!/bin/bash
 set -e
 
+# Veriscope Setup Script v2.0 - Bare-Metal Deployment
+# Modularized architecture matching docker-scripts/setup-docker.sh
+# For systemd-based deployments on Ubuntu servers
+# Linux-only - No macOS/Darwin support
+
+# Check for Linux OS (enforce Linux-only)
+if [[ "$OSTYPE" != "linux-gnu"* ]]; then
+	echo "ERROR: This script only supports Linux (Ubuntu/Debian with systemd)"
+	echo "Detected OS: $OSTYPE"
+	exit 1
+fi
+
+# ============================================================================
+# ENVIRONMENT SETUP
+# ============================================================================
+
 VERISCOPE_SERVICE_HOST="${VERISCOPE_SERVICE_HOST:=unset}"
 VERISCOPE_COMMON_NAME="${VERISCOPE_COMMON_NAME:=unset}"
 VERISCOPE_TARGET="${VERISCOPE_TARGET:=unset}"
-# INSTALL_ROOT="${VERISCOPE_INSTALL_ROOT:=/opt/veriscope}"
 INSTALL_ROOT="/opt/veriscope"
 
-echo_info() { echo "[INFO] $*"; }
-echo_warn() { echo "[WARN] $*"; }
+# ============================================================================
+# SOURCE MODULAR COMPONENTS
+# ============================================================================
+# Load all modularized functions from scripts/modules/
+# Modules provide organized, maintainable functions
+
+MODULES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/modules" && pwd)"
+
+# Core modules (must be loaded first)
+source "${MODULES_DIR}/helpers.sh"
+source "${MODULES_DIR}/validators.sh"
+
+# Operational modules
+source "${MODULES_DIR}/dependencies.sh"
+source "${MODULES_DIR}/database.sh"
+source "${MODULES_DIR}/ssl.sh"
+source "${MODULES_DIR}/chain.sh"
+source "${MODULES_DIR}/secrets.sh"
+source "${MODULES_DIR}/services.sh"
+source "${MODULES_DIR}/systemd-ops.sh"
+source "${MODULES_DIR}/nginx.sh"
+source "${MODULES_DIR}/health.sh"
+source "${MODULES_DIR}/system-updates.sh"
+
+# ============================================================================
+# SCRIPT-SPECIFIC INITIALIZATION
+# ============================================================================
 
 # Check script is run with sudo
 if [[ $EUID -ne 0 ]]; then
-	echo "This script must be run with sudo or as root"
+	echo_error "This script must be run with sudo or as root"
 	exit 1
 fi
 
 # Check location of install
 cd $INSTALL_ROOT
 if [ $? -ne 0 ]; then
-	echo "$INSTALL_ROOT not found"
+	echo_error "$INSTALL_ROOT not found"
 	exit 1
 fi
-echo "+ Install root will be $INSTALL_ROOT"
+echo_info "Install root: $INSTALL_ROOT"
 
 # Load .env file
 if [ -f ".env" ]; then
@@ -33,752 +73,390 @@ fi
 
 # Ensure necessary information is provided
 if [ $VERISCOPE_SERVICE_HOST = 'unset' ]; then
-	echo "Please set VERISCOPE_SERVICE_HOST in .env"
+	echo_error "Please set VERISCOPE_SERVICE_HOST in .env"
 	exit 1
 fi
 if [ $VERISCOPE_COMMON_NAME = 'unset' ]; then
-	echo "Please set VERISCOPE_COMMON_NAME in .env"
+	echo_error "Please set VERISCOPE_COMMON_NAME in .env"
 	exit 1
 fi
 
-# Rig variables based on chosen target
+# Configure network-specific variables including chainspec URL
 case "$VERISCOPE_TARGET" in
 	"veriscope_testnet")
 		ETHSTATS_HOST="wss://fedstats.veriscope.network/api"
 		ETHSTATS_GET_ENODES="wss://fedstats.veriscope.network/primus/?_primuscb=1627594389337-0"
 		ETHSTATS_SECRET="Oogongi4"
+		CHAINSPEC_URL="${SHYFT_CHAINSPEC_URL}"  # Custom URL required for veriscope_testnet
 		;;
 
 	"fed_testnet")
 		ETHSTATS_HOST="wss://stats.testnet.shyft.network/api"
 		ETHSTATS_SECRET="Ish9phieph"
 		ETHSTATS_GET_ENODES="wss://stats.testnet.shyft.network/primus/?_primuscb=1627594389337-0"
+		CHAINSPEC_URL="${SHYFT_CHAINSPEC_URL:-https://spec.shyft.network/ShyftTestnet-current.json}"
 		;;
 
 	"fed_mainnet")
 		ETHSTATS_HOST="wss://stats.shyft.network/api"
 		ETHSTATS_SECRET="uL4tohChia"
 		ETHSTATS_GET_ENODES="wss://stats.shyft.network/primus/?_primuscb=1627594389337-0"
+		CHAINSPEC_URL="${SHYFT_CHAINSPEC_URL:-https://spec.shyft.network/ShyftMainnet-current.json}"
 		;;
 
 	*)
-		echo "Please set VERISCOPE_TARGET to veriscope_testnet, fed_testnet, or fed_mainnet"
+		echo_error "Please set VERISCOPE_TARGET to veriscope_testnet, fed_testnet, or fed_mainnet"
 		exit 1
 		;;
 esac
 
-# No harm copying this file over and over. In fact, it might be necessary
-# to copy this file in case of changes in contracts. However, the trust anchor PK,
-# account, prefname etc. should be preserved as it is supplied by the user.
-# This should happen after nethermind install step during node app install step
-cp -n chains/$VERISCOPE_TARGET/ta-node-env veriscope_ta_node/.env
+# Export network-specific variables for module functions
+export ETHSTATS_HOST ETHSTATS_SECRET ETHSTATS_GET_ENODES CHAINSPEC_URL
 
+# Copy chain-specific ta-node env if not exists
+cp -n chains/$VERISCOPE_TARGET/ta-node-env veriscope_ta_node/.env 2>/dev/null || true
 
-if [ -z "$(logname)" ]
-then
-SERVICE_USER=serviceuser
+# Determine service user. An existing install keeps its own, whoever runs this script.
+SERVICE_USER=$(systemctl show -p User --value ta 2>/dev/null || true)
+if [ -n "$SERVICE_USER" ]; then
+	:
+elif [ -z "$(logname 2>/dev/null)" ]; then
+	SERVICE_USER=serviceuser
 else
-SERVICE_USER=$(logname)
+	SERVICE_USER=$(logname)
 fi
 
+# Export for modules
+export SERVICE_USER
+export INSTALL_ROOT
+export VERISCOPE_SERVICE_HOST
+export VERISCOPE_COMMON_NAME
+export VERISCOPE_TARGET
 
+# Configuration variables
 CERTFILE=/etc/letsencrypt/live/$VERISCOPE_SERVICE_HOST/fullchain.pem
 CERTKEY=/etc/letsencrypt/live/$VERISCOPE_SERVICE_HOST/privkey.pem
-SHARED_SECRET=
 
 NETHERMIND_DEST=/opt/nm
 NETHERMIND_CFG=$NETHERMIND_DEST/config.cfg
-NETHERMIND_TARBALL="https://github.com/NethermindEth/nethermind/releases/download/1.15.0/nethermind-linux-amd64-1.15.0-2b70876-20221228.zip"
+# 1.39.3 (Aug 2026) is flagged by Nethermind as a mandatory update for all node
+# operators. 2.x switches to the flat DB layout and is not yet validated for the
+# Shyft AuRa chain; stay on the 1.39 line. Existing 1.25 nodes keep their hash
+# state DB (no resync required); config keys are migrated by migrate_nethermind_config.
+NETHERMIND_VERSION="1.39.3"
+NETHERMIND_BUILD_HASH="28cbe2a0"
+NETHERMIND_TARBALL="https://github.com/NethermindEth/nethermind/releases/download/${NETHERMIND_VERSION}/nethermind-${NETHERMIND_VERSION}-${NETHERMIND_BUILD_HASH}-linux-x64.zip"
 NETHERMIND_RPC="http://localhost:8545"
-
-REDISBLOOM_DEST=/opt/RedisBloom
-REDISBLOOM_TARBALL="https://github.com/ShyftNetwork/RedisBloom/archive/refs/tags/v2.4.5.zip"
-
 
 NGINX_CFG=/etc/nginx/sites-enabled/ta-dashboard.conf
 
-echo "+ Service user will be $SERVICE_USER"
+# Export configuration for modules
+export CERTFILE CERTKEY
+export NETHERMIND_DEST NETHERMIND_CFG NETHERMIND_TARBALL NETHERMIND_RPC
+export NGINX_CFG
 
-# this function sets some globals to have a new ethereum PK, ACCT
-# should be run only once, but we will ask this be done by the user, i.e. generate an ETH public/private key pair
-# and enter the information/provide it to ansible via variable values
-function create_sealer_pk {
-	# Never replace a live trust anchor key: it cannot be recovered.
-	if grep -qE '^TRUST_ANCHOR_PK="?(0x)?[0-9a-fA-F]{64}' $INSTALL_ROOT/veriscope_ta_node/.env 2>/dev/null; then
-		echo "Keeping the existing trust anchor key in veriscope_ta_node/.env"
-		return 0
-	fi
+echo_info "Service user: $SERVICE_USER"
+echo_info "Network: $VERISCOPE_TARGET"
 
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
+# ============================================================================
+# SCRIPT-SPECIFIC FUNCTIONS
+# ============================================================================
+# Functions specific to this main script (not in modules)
 
-	su $SERVICE_USER -c "npm install --legacy-peer-deps"
-	local OUTPUT=$(node -e 'require("./create-account").trustAnchorCreateAccount()')
-	SEALERACCT=$(echo $OUTPUT | jq -r '.address')
-	SEALERPK=$(echo $OUTPUT | jq -r '.privateKey');
-	[[ $SEALERPK =~ 0x(.+) ]]
-	SEALERPK=${BASH_REMATCH[1]}
+# Full install sequence
+full_install() {
+	echo_info "Starting full installation..."
 
-	ENVDEST=.env
-	sed -i "s#TRUST_ANCHOR_ACCOUNT=.*#TRUST_ANCHOR_ACCOUNT=$SEALERACCT#g" $ENVDEST
-	sed -i "s#TRUST_ANCHOR_PK=.*#TRUST_ANCHOR_PK=$SEALERPK#g" $ENVDEST
-	sed -i "s#TRUST_ANCHOR_PREFNAME=.*#TRUST_ANCHOR_PREFNAME=\"$VERISCOPE_COMMON_NAME\"#g" $ENVDEST
-	sed -i "s#WEBHOOK_CLIENT_SECRET=.*#WEBHOOK_CLIENT_SECRET=$SHARED_SECRET#g" $ENVDEST
+	# The preflight checks need jq, which a new server does not have yet
+	command -v jq >/dev/null 2>&1 || { fix_apt_sources; apt-get update && apt-get install -y jq; }
+	preflight_checks
 
-	popd >/dev/null
-}
+	# Installation steps
+	refresh_dependencies
+	setup_chain_config
+	install_or_update_nethermind
+	create_postgres_trustanchor_db
+	install_redis
+	setup_or_renew_ssl
+	setup_nginx
+	create_sealer_keypair
+	install_or_update_nodejs
+	full_laravel_setup
+	install_horizon
+	install_redis_bloom
+	refresh_static_nodes || echo_warn "Static nodes were not refreshed. Run option 15 later."
 
-function install_redis {
-	DEBIAN_FRONTEND=noninteractive apt-get -qq -y -o Acquire::https::AllowRedirect=false install redis-server
-	cp /etc/redis/redis.conf /etc/redis/redis.conf.bak
-	sed 's/^supervised.*/supervised systemd/' /etc/redis/redis.conf >> /etc/redis/redis.conf.new
-	cp /etc/redis/redis.conf.new /etc/redis/redis.conf
+	echo_info "Full installation completed!"
+	echo ""
+	echo_info "Post-installation steps:"
+	echo_info "  1. Create admin user: sudo scripts/setup-vasp.sh create_admin"
+	echo_info "  2. Install address proofs: sudo scripts/setup-vasp.sh install_address_proofs"
+	echo_info ""
+	echo_info "Access your Veriscope instance at:"
+	echo_info "  Dashboard: https://$VERISCOPE_SERVICE_HOST"
+	echo ""
 
-	systemctl restart redis.service
-}
-
-function install_redis_bloom {
-
-	if [ -f "/etc/redis/redis.conf" ]; then
-	 cd /opt
-	 rm -rf RedisBloom /tmp/buildresult
-	 apt-get install -y cmake build-essential
-
-	 wget -q -O /tmp/redisbloom-dist.zip "$REDISBLOOM_TARBALL"
-	 unzip -qq -o -d $REDISBLOOM_DEST /tmp/redisbloom-dist.zip
-
-	 cd RedisBloom/RedisBloom-2.4.5 && make | tee /tmp/buildresult
-	 export MODULE=`tail -n1 /tmp/buildresult | awk '{print $2}' | sed 's/\.\.\.//'`
-	 # Ubuntu 24.04 lets Redis load code only from system folders, not from /opt
-	 install -D -m 0755 "$MODULE" /usr/lib/redis/modules/redisbloom.so
-	 MODULE=/usr/lib/redis/modules/redisbloom.so
-	 grep -v redisbloom /etc/redis/redis.conf >/tmp/redis.conf
-	 echo "loadmodule $MODULE" | sudo tee --append /tmp/redis.conf
-	 mv /tmp/redis.conf /etc/redis/redis.conf
-	 systemctl restart redis-server
-
-	 sed -i 's/^.*post_max_size.*/post_max_size = 128M/' /etc/php/8.4/fpm/php.ini
-	 sed -i 's/^.*upload_max_filesize .*/upload_max_filesize = 128M/'  /etc/php/8.4/fpm/php.ini
-	 if grep -q client_max_body_size $NGINX_CFG; then
-    echo "NGINX config already has been already updated"
-	 else
-  	sed -i 's/listen 443 ssl;/listen 443 ssl;\n	client_max_body_size 128M;/' $NGINX_CFG
-	 fi
-
-	 pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	 
-	 # double confirm bloom filter folder permission
-	 directory="storage/app/files"
-	 if [ ! -d "$directory" ]; then
-	 mkdir -p "$directory"
-	 fi
-
-	 chmod 775 "$directory"
- 	 chown -R $SERVICE_USER .
-	 su $SERVICE_USER -c "composer install --no-dev"
-
-	 systemctl restart php8.4-fpm
- 	 systemctl restart nginx
-
-	else
-		echo "Redis server is not installed"
-	fi
-
-}
-
-function create_postgres_trustanchor_db {
-	if su postgres -c "psql -t -c '\du'" | cut -d \| -f 1 | grep -qw trustanchor; then
-		echo "Postgres user trustanchor already exists."
-	else
-		PGPASS=$(pwgen -s 32 1)
-		PGDATABASE=trustanchor
-		PGUSER=trustanchor
-
-		sudo -u postgres psql -c "create user $PGUSER  with createdb login password '$PGPASS'" || { echo "Postgres user creation failed"; exit 1; }
-		sudo -u postgres psql -c "create database $PGDATABASE owner $PGUSER" || { echo "Postgres database creation failed"; exit 1; }
-
-		ENVDEST=$INSTALL_ROOT/veriscope_ta_dashboard/.env
-		sed -i "s#DB_CONNECTION=.*#DB_CONNECTION=pgsql#g" $ENVDEST
-		sed -i "s#DB_HOST=.*#DB_HOST=localhost#g" $ENVDEST
-		sed -i "s#DB_PORT=.*#DB_PORT=5432#g" $ENVDEST
-		sed -i "s#DB_DATABASE=.*#DB_DATABASE=$PGDATABASE#g" $ENVDEST
-		sed -i "s#DB_USERNAME=.*#DB_USERNAME=$PGUSER#g" $ENVDEST
-		sed -i "s#DB_PASSWORD=.*#DB_PASSWORD=$PGPASS#g" $ENVDEST
-
-		echo "  New postgres user $PGUSER / database $PGDATABASE (password is in $ENVDEST)"
-	fi
-}
-
-# ppa:ondrej/nginx was removed from Launchpad. A server that still lists it gets an error
-# from every apt update, so set the entry aside (apt ignores *.disabled).
-fix_apt_sources() {
-	local file
-	for file in $(grep -ls 'ondrej/nginx' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null); do
-		echo_info "Disabling the removed nginx source $file"
-		mv "$file" "$file.disabled"
-	done
-	# Redis revoked its old signing key in December 2026
-	bash "$INSTALL_ROOT/scripts/update-redis-key.sh"
-}
-
-function refresh_dependencies() {
-  fix_apt_sources
-  apt-get -y  update
-  apt-get install -y software-properties-common curl sudo wget build-essential systemd netcat-openbsd bc lsb-release
-
-	# Check Ubuntu version to determine if PPAs are needed
-	local ubuntu_version=$(lsb_release -rs 2>/dev/null || echo "24.04")
-	local ubuntu_codename=$(lsb_release -cs 2>/dev/null || echo "unknown")
-	echo_info "Detected Ubuntu $ubuntu_version ($ubuntu_codename)"
-
-	# Only add PPAs for Ubuntu versions known to be supported (< 25.04)
-	# Newer Ubuntu versions ship with PHP 8.4 in default repos
-	if [ "$(echo "$ubuntu_version < 25.00" | bc 2>/dev/null || echo 0)" -eq 1 ]; then
-		echo_info "Adding the ondrej/php PPA..."
-		add-apt-repository -y ppa:ondrej/php || echo_warn "Failed to add ondrej/php PPA"
-	else
-		echo_info "Skipping PPAs (Ubuntu $ubuntu_version has PHP 8.4 in default repos)"
-	fi
-
-	# Update package lists after adding PPAs
-	apt-get -y update
-
-	# nodesource's script does an apt update
-	curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-
-	DEBIAN_FRONTEND=noninteractive apt -y upgrade
-
-	# Install PHP 8.4 and required packages
-	DEBIAN_FRONTEND=noninteractive apt-get -qq -y -o Acquire::https::AllowRedirect=false install  vim git libsnappy-dev libc6-dev libc6 unzip make jq moreutils php8.4-fpm php8.4-dom php8.4-zip php8.4-mbstring php8.4-curl php8.4-gd php8.4-imagick php8.4-pgsql php8.4-gmp php8.4-redis nodejs build-essential postgresql nginx pwgen certbot
-	apt-get install -y protobuf-compiler libtiff5-dev libjpeg8-dev libopenjp2-7-dev zlib1g-dev \
-    libfreetype6-dev liblcms2-dev libwebp-dev tcl8.6-dev tk8.6-dev python3-tk python3-pip \
-    libharfbuzz-dev libfribidi-dev libxcb1-dev
-  git config --global url."https://github.com/".insteadOf git@github.com:
-	git config --global url."https://".insteadOf git://
-	# Any version: the number differs between Ubuntu releases
-	systemctl start postgresql
-	if ! command -v wscat; then
-		npm install -g wscat
-	fi
-
-	SHARED_SECRET=$(pwgen -s 64 1)
-
-	# force upgrade composer by reinstalling
-	# from https://getcomposer.org/doc/faqs/how-to-install-composer-programmatically.md
-	EXPECTED_CHECKSUM="$(php -r 'copy("https://composer.github.io/installer.sig", "php://stdout");')"
-	php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');"
-	ACTUAL_CHECKSUM="$(php -r "echo hash_file('sha384', 'composer-setup.php');")"
-	if [ "$EXPECTED_CHECKSUM" != "$ACTUAL_CHECKSUM" ]
-	then
-		>&2 echo 'ERROR: Invalid php conmposer installer checksum'
-		rm composer-setup.php
-		exit 1
-	fi
-	php composer-setup.php --install-dir="/usr/local/bin/" --filename=composer --2
-	rm composer-setup.php
-
-  if [ $SERVICE_USER == "serviceuser" ]; then
-   chown -R $SERVICE_USER /opt/veriscope/
-  fi
-
-
-	cp scripts/ntpdate /etc/cron.daily/
-	cp scripts/journald /etc/cron.daily/
-	chmod +x /etc/cron.daily/journald
-	chmod +x /etc/cron.daily/ntpdate
-
-	/etc/cron.daily/ntpdate
 	return 0
 }
 
-function install_or_update_nethermind() {
-	echo "Installing Nethermind to $NETHERMIND_DEST - target $VERISCOPE_TARGET chain - configuration will be in $NETHERMIND_CFG"
+# Names from the older setup-vasp.sh, for playbooks and scripts that still use them
+create_sealer_pk() { create_sealer_keypair; }
+install_addressproof() { install_address_proofs; }
+install_passport_client_env() { install_passport_env; }
 
-	wget -q -O /tmp/nethermind-dist.zip "$NETHERMIND_TARBALL"
-	rm -rf $NETHERMIND_DEST/plugins
-	unzip -qq -o -d $NETHERMIND_DEST /tmp/nethermind-dist.zip
-	rm -rf $NETHERMIND_DEST/chainspec
-	rm -rf $NETHERMIND_DEST/configs
+# ============================================================================
+# INTERACTIVE MENU
+# ============================================================================
 
-	echo "Installing /opt/nm/shyftchainspec.json genesis file and static node list."
-	cp chains/$VERISCOPE_TARGET/static-nodes.json $NETHERMIND_DEST
-	cp chains/$VERISCOPE_TARGET/shyftchainspec.json $NETHERMIND_DEST
-
-	if ! test -s "/etc/systemd/system/nethermind.service"; then
-		echo "Installing systemd unit for nethermind"
-		cp scripts/nethermind.service /etc/systemd/system/nethermind.service
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/nethermind.service
-		systemctl daemon-reload
-	fi
-
-	if ! test -s $NETHERMIND_CFG; then
-		echo "Installing default $NETHERMIND_CFG"
-		create_sealer_pk
-		echo "The trust anchor key is in $INSTALL_ROOT/veriscope_ta_node/.env"
-		echo "BACK THAT FILE UP SOMEPLACE SAFE"
-		echo '{
-			"Init": {
-				"WebSocketsEnabled": true,
-				"StoreReceipts" : true,
-				"EnableUnsecuredDevWallet": false,
-				"IsMining": true,
-				"ChainSpecPath": "shyftchainspec.json",
-				"BaseDbPath": "nethermind_db/vasp",
-				"LogFileName": "/var/log/nethermind.log",
-				"StaticNodesPath": "static-nodes.json",
-				"DiscoveryEnabled": true,
-	                        "PeerManagerEnabled": true
-			},
-			"Network": {
-				"DiscoveryPort": 30303,
-				"P2PPort": 30303,
-				"OnlyStaticPeers": false,
-                                "StaticPeers": null
-			},
-			"JsonRpc": {
-				"Enabled": true,
-				"Host": "127.0.0.1",
-				"Port": 8545,
-				"EnabledModules": ["Admin", "Eth", "Parity", "Subscribe", "Trace", "TxPool", "Web3", "Proof", "Net", "Health", "Rpc"]
-			},
-			"Aura": {
-				"ForceSealing": true,
-				"AllowAuRaPrivateChains": true
-			},
-		        "HealthChecks": {
-                                "Enabled": true,
-	                        "UIEnabled": false,
-	                        "PollingInterval": 10,
-	                        "Slug": "/health"
-                        },
-			"Pruning": {
-                                "Enabled": false
-                        },
-			"EthStats": {
-				"Enabled": true,
-				"Contact": "not-yet",
-				"Secret": "'$ETHSTATS_SECRET'",
-				"Name": "'$VERISCOPE_SERVICE_HOST'",
-				"Server": "'$ETHSTATS_HOST'"
-			}
-		}' >  $NETHERMIND_CFG
-	fi
-
-	      echo "Restarting nethermind...."
-        if [ $SERVICE_USER == "serviceuser" ]; then
-         chown -R $SERVICE_USER /opt/nm/
-        else
-         chown -R $SERVICE_USER:$SERVICE_USER /opt/nm/
-        fi
-
-        systemctl enable nethermind
-        systemctl restart nethermind
-}
-
-# explore automatic SSL cert renewal
-function setup_or_renew_ssl {
-	systemctl stop nginx
-	certbot certonly -n --agree-tos   --register-unsafely-without-email --standalone --preferred-challenges http   -d $VERISCOPE_SERVICE_HOST || { echo "Certbot failed to get a certificate"; exit 1; }
-	if [ -f $CERTFILE ]; then
-		echo "Found $CERTFILE";
-	else
-		echo "Couldn't find certificate file $CERTFILE"
-	fi
-	systemctl restart nginx
-}
-
-# after SSL step. ONLY ONCE. If re-run same info should be set
-function setup_nginx {
-	sed -i "s/user .*;/user $SERVICE_USER www-data;/g" /etc/nginx/nginx.conf
-
-	echo '
-	server {
-		listen 80;
-		server_name '$VERISCOPE_SERVICE_HOST';
-		rewrite ^/(.*)$ https://'$VERISCOPE_SERVICE_HOST'$1 permanent;
-	}
-
-	server {
-		listen 443 ssl;
-		server_name '$VERISCOPE_SERVICE_HOST';
-		root '$INSTALL_ROOT'/veriscope_ta_dashboard/public;
-
-		ssl_certificate     '$CERTFILE';
-		ssl_certificate_key '$CERTKEY';
-		ssl_protocols       TLSv1 TLSv1.1 TLSv1.2;
-		ssl_ciphers         HIGH:!aNULL:!MD5;
-
-		add_header X-Frame-Options "SAMEORIGIN";
-		add_header X-XSS-Protection "1; mode=block";
-		add_header X-Content-Type-Options "nosniff";
-
-		index index.html index.htm index.php;
-
-		charset utf-8;
-
-		location /arena/ {
-			proxy_pass  http://127.0.0.1:8080/arena/;
-			proxy_set_header Host $host;
-			proxy_set_header X-Real-IP $remote_addr;
-			proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-		}
-
-		location / {
-			try_files $uri $uri/ /index.php?$query_string;
-		}
-
-		location = /favicon.ico { access_log off; log_not_found off; }
-		location = /robots.txt  { access_log off; log_not_found off; }
-
-		error_page 404 /index.php;
-
-		location ~ \.php$ {
-			fastcgi_split_path_info ^(.+\.php)(/.+)$;
-			fastcgi_pass unix:/run/php/php8.4-fpm.sock;
-			fastcgi_index index.php;
-			fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
-			include fastcgi_params;
-		}
-
-		location ~ /\.(?!well-known).* {
-			deny all;
-		}
-
-		location /app/websocketkey {
-			proxy_pass             http://127.0.0.1:6001;
-			proxy_set_header Host  $host;
-			proxy_set_header X-Real-IP  $remote_addr;
-			proxy_set_header X-VerifiedViaNginx yes;
-			proxy_read_timeout                  60;
-			proxy_connect_timeout               60;
-			proxy_redirect                      off;
-
-			# Allow the use of websockets
-			proxy_http_version 1.1;
-			proxy_set_header Upgrade $http_upgrade;
-			proxy_set_header Connection 'upgrade';
-			proxy_set_header Host $host;
-			proxy_cache_bypass $http_upgrade;
-		}
-	} ' >$NGINX_CFG
-
-	systemctl enable nginx
-	systemctl restart php8.4-fpm
-	systemctl restart nginx
-}
-
-# should be able to run this multiple times.
-# first time is install.
-# second time onwards it is considered an update operation
-# Should copy the source (ensure .env is not overwritten), npm install,
-function install_or_update_nodejs {
-	echo "Updating node.js application & restarting"
-	chown -R $SERVICE_USER $INSTALL_ROOT/veriscope_ta_node
-
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_node
-	su $SERVICE_USER -c "npm install --legacy-peer-deps"
-	popd >/dev/null
-
-	pushd >/dev/null $INSTALL_ROOT/
-	# ONLY ONCE. Not needed for an update
-	echo "Doing chain-specific configuration"
-	cp -r chains/$VERISCOPE_TARGET/artifacts $INSTALL_ROOT/veriscope_ta_node/
-
-	# no need to re-copy the service files during update operation
-	if ! test -s "/etc/systemd/system/ta-node-1.service"; then
-		echo "Activating and restarting node.js services: ta-node-1"
-		cp scripts/ta-node-1.service /etc/systemd/system/
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-node-1.service
-		systemctl daemon-reload
-		systemctl enable ta-node-1
-	fi
-	# Older installs: without a pause systemd gives up after 5 quick failures
-	grep -q '^RestartSec=' /etc/systemd/system/ta-node-1.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-node-1.service
-	systemctl daemon-reload
-
-	systemctl restart ta-node-1
-
-	# this also does a restart of ta-node-1
-	regenerate_webhook_secret;
-}
-
-# be careful not to overwrite the .env file when updating
-function install_or_update_laravel {
-	echo "Deploying PHP application "
-
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	chown -R $SERVICE_USER .
-
-	ENVDEST=.env
-	sed -i "s#APP_URL=.*#APP_URL=https://$VERISCOPE_SERVICE_HOST#g" $ENVDEST
-	sed -i "s#SHYFT_ONBOARDING_URL=.*#SHYFT_ONBOARDING_URL=https://$VERISCOPE_SERVICE_HOST#g" $ENVDEST
-	regenerate_webhook_secret;
-
-	echo "Setting up node.js elements of PHP application..."
-	su $SERVICE_USER -c "npm install --legacy-peer-deps"
-	su $SERVICE_USER -c "npm run prod"
-
-	echo "Setting up PHP and deploying..."
-	su $SERVICE_USER -c "composer install --no-dev"
-	su $SERVICE_USER -c "php artisan migrate --force"
-
-	# First install only. New keys would make existing encrypted data unreadable.
-	if grep -qE '^APP_KEY=.+' .env && test -s storage/app/eloquent_encryption; then
-		echo "Existing install: keeping the application, Passport and encryption keys"
-	else
-		su $SERVICE_USER -c "php artisan db:seed --force"
-		su $SERVICE_USER -c "php artisan key:generate --force"
-		# passport:install asks before it creates its tables in production, and "No" is the default
-		su $SERVICE_USER -c "php artisan vendor:publish --tag=passport-migrations"
-		su $SERVICE_USER -c "php artisan migrate --force"
-		su $SERVICE_USER -c "php artisan passport:install --no-interaction"
-		su $SERVICE_USER -c "php artisan encrypt:generate"
-		su $SERVICE_USER -c "php artisan passportenv:link"
-	fi
-
-	# Files made by the website must stay writable for the services, like the log and cache.
-	# Before the permissions below, so those also repair files made earlier.
-	mkdir -p /etc/systemd/system/php8.4-fpm.service.d
-	printf '[Service]\nUMask=0002\n' >/etc/systemd/system/php8.4-fpm.service.d/umask.conf
-	systemctl daemon-reload
-	systemctl restart php8.4-fpm
-
-	chgrp -R www-data ./
-	chmod -R 0770 ./storage
-	chmod -R g+s ./
-	# The signing key and passwords: only for the services and PHP
-	chown $SERVICE_USER:www-data .env ../veriscope_ta_node/.env
-	chmod 640 .env ../veriscope_ta_node/.env
-
-	popd >/dev/null
-
-	if ! test -s "/etc/systemd/system/ta.service"; then
-		echo "Deploying systemd service definitions: ta ta-wss ta-schedule"
-		cp scripts/ta-schedule.service /etc/systemd/system/
-		cp scripts/ta-wss.service /etc/systemd/system/
-		cp scripts/ta.service /etc/systemd/system/
-
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-schedule.service
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta-wss.service
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/ta.service
-	fi
-	# Older installs listened on all addresses. Browsers reach it through nginx.
-	sed -i 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
-	# Older installs: without a pause systemd gives up after 5 quick failures
-	grep -q '^RestartSec=' /etc/systemd/system/ta-wss.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-wss.service
-
-
-	systemctl daemon-reload
-
-	echo "Restarting PHP-based services..."
-	systemctl enable ta-schedule
-	systemctl enable ta-wss
-	systemctl enable ta
-	systemctl restart ta-schedule
-	systemctl restart ta-wss
-	systemctl restart ta
-}
-
-function restart_all_services() {
-	echo "Restarting all services..."
-	systemctl restart nethermind
-	systemctl restart ta
-	systemctl restart ta-wss
-	systemctl restart ta-schedule
-	systemctl restart nginx
-	systemctl restart postgresql
-	systemctl restart redis.service
-	systemctl restart ta-node-1
-	systemctl restart horizon
-	echo "All services restarted"
-}
-
-# idempotent func
-function refresh_static_nodes() {
-	echo "Refreshing static nodes from ethstats..."
-
-	DEST=/opt/nm/static-nodes.json
-	NODES=$(wscat -x '{"emit":["ready"]}' --connect $ETHSTATS_GET_ENODES | grep enode | jq '.emit[1].nodes' | grep  -oP '"enode://.*?"' | sed '$!s/$/,/') || true
-	if [ -n "$NODES" ]; then
-		printf '[\n%s\n]\n' "$NODES" >$DEST
-	else
-		# Peer discovery is off, so an empty list would leave this node without peers
-		echo "No static nodes retrieved, keeping the existing list"
-	fi
-	cat $DEST
-
+menu() {
+	echo ""
+	echo "================================"
+	echo "Veriscope Bare-Metal Management"
+	echo "================================"
+	echo ""
+	echo "Setup & Installation:"
+	echo "  1) Check requirements"
+	echo "  2) Refresh dependencies"
+	echo "  3) Generate PostgreSQL credentials"
+	echo "  4) Setup chain configuration (copy artifacts)"
+	echo "  5) Generate Trust Anchor keypair (sealer)"
+	echo "  6) Obtain SSL certificate (Let's Encrypt)"
+	echo "  7) Setup Nginx configuration"
+	echo "  8) Start all services"
+	echo "  9) Full Laravel setup (install + migrations + seed)"
+	echo "  10) Create admin user"
+	echo "  11) Install Horizon"
+	echo "  12) Install Passport environment"
+	echo "  13) Install address proofs"
+	echo "  14) Configure bloom filter support (Redis 8 built-in)"
+	echo "  15) Refresh static nodes from ethstats"
+	echo "  16) Regenerate webhook secret"
+	echo "  17) Update chainspec from remote URL"
+	echo "  18) Upgrade PHP (security patches)"
+	echo "  19) Upgrade OS/kernel (security patches, reboots if needed)"
+	echo "  19p) Upgrade OS/kernel + install CVE-2026-98432 kernel from -proposed"
+	echo "  i) Full Install (all of the above)"
+	echo "  v) Upgrade this node, or move it to a new server"
+	echo ""
+	echo "Service Management:"
+	echo "  s) Show service status"
+	echo "  r) Restart services"
+	echo "  st) Stop services"
+	echo "  l) Show logs"
+	echo ""
+	echo "SSL Management:"
+	echo "  u) Renew SSL certificate"
+	echo "  a) Setup automated certificate renewal"
+	echo ""
+	echo "Laravel Maintenance:"
+	echo "  m) Run migrations"
+	echo "  d) Seed database"
+	echo "  k) Generate app key"
+	echo "  o) Install/regenerate Passport"
+	echo "  e) Regenerate encryption secret"
+	echo "  c) Clear Laravel cache"
+	echo "  n) Install Node.js dependencies"
+	echo "  p) Install Laravel (PHP) dependencies"
+	echo ""
+	echo "Health & Monitoring:"
+	echo "  h) Health check"
+	echo ""
+	echo "Backup & Restore:"
+	echo "  b) Backup database"
+	echo "  t) Restore database"
+	echo ""
+	echo "Uninstall:"
+	echo "  ur) Uninstall Redis"
+	echo "  up) Uninstall PostgreSQL"
+	echo "  un) Uninstall Nethermind"
+	echo "  ua) Uninstall All (Redis, PostgreSQL, Nethermind)"
+	echo ""
+	echo "  q) Quit"
+	echo ""
+	echo -n "Select an option: "
+	read -r choice
 	echo
-	echo "Cycling nethermind to obtain enode..."
 
-	ENODE=`curl -s -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1, "method":"admin_nodeInfo", "params":[]}' http://localhost:8545/ | jq '.result.enode // empty'`
-	echo "This enode: $ENODE . Updating ethstats setting..."
-	if [ -n "$ENODE" ]; then
-		jq ".EthStats.Contact = $ENODE" $NETHERMIND_CFG | sponge $NETHERMIND_CFG
-	else
-		echo "Nethermind did not answer; its ethstats contact is unchanged"
-	fi
-
-	rm -f /opt/nm/nethermind_db/vasp/discoveryNodes/SimpleFileDb.db
-	rm -f /opt/nm/nethermind_db/vasp/peers/SimpleFileDb.db
-	systemctl restart nethermind
-}
-
-function daemon_status() {
-	systemctl status nethermind ta ta-wss ta-schedule ta-node-1 nginx postgresql redis.service horizon | less
-}
-
-# ONLY ONCE. after lavarel install step
-function create_admin() {
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "php artisan createuser:admin"
-	popd >/dev/null
-}
-
-function install_addressproof() {
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "php artisan download:addressproof"
-	popd >/dev/null
-}
-
-function install_passport_client_env(){
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "php artisan passportenv:link"
-	popd >/dev/null
-}
-
-function install_horizon() {
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "composer install --no-dev"
-	# ONLY ONCE.
-	su $SERVICE_USER -c "php artisan horizon:install"
-	# ONLY ONCE.
-	su $SERVICE_USER -c "php artisan migrate --force"
-	popd >/dev/null
-
-	pushd >/dev/null $INSTALL_ROOT/
-	if ! test -s "/etc/systemd/system/horizon.service"; then
-		echo "Deploying systemd service definitions: horizon"
-		cp scripts/horizon.service /etc/systemd/system/
-		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/horizon.service
-	fi
-	# Older installs: without a pause systemd gives up after 5 quick failures
-	grep -q '^RestartSec=' /etc/systemd/system/horizon.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/horizon.service
-
-	popd >/dev/null
-
-	echo "Restarting horizon service..."
-	systemctl daemon-reload
-	systemctl enable horizon
-	systemctl restart horizon
-}
-
-# on-demand only to reset if compromised. Safe to run multiple times
-function regenerate_webhook_secret() {
-
-	echo "Generating new shared secret..."
-	SHARED_SECRET=$(pwgen -s 64 1)
-
-	ENVDEST=$INSTALL_ROOT/veriscope_ta_dashboard/.env
-	sed -i "s#WEBHOOK_CLIENT_SECRET=.*#WEBHOOK_CLIENT_SECRET=$SHARED_SECRET#g" $ENVDEST
-
-	ENVDEST=$INSTALL_ROOT/veriscope_ta_node/.env
-	sed -i "s#WEBHOOK_CLIENT_SECRET=.*#WEBHOOK_CLIENT_SECRET=$SHARED_SECRET#g" $ENVDEST
-
-	systemctl restart ta-node-1 || true
-	systemctl restart ta || true
-
-	echo "Shared secret saved"
-}
-
-function regenerate_passport_secret() {
-	echo "Generating new passport secret..."
-
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "php artisan --force passport:install"
-	popd >/dev/null
-
-	echo "Passport secret saved"
-}
-
-function regenerate_encrypt_secret() {
-
-	echo "Generating new encrypt secret..."
-	pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-	su $SERVICE_USER -c "php artisan encrypt:generate"
-	popd >/dev/null
-
-	echo "encrypt secret saved"
-}
-
-
-function menu() {
-	echo
-	echo
-	echo -ne "1) Refresh dependencies
-2) Install/update nethermind
-3) Set up new postgres user
-4) Obtain/renew SSL certificate
-5) Install/update NGINX
-6) Install/update node.js web service
-7) Install/update PHP web service
-8) Update static node list for nethermind
-9) Create admin user
-10) Regenerate webhook secret
-11) Regenerate oauth secret (passport)
-12) Regenerate encrypt secret (EloquentEncryption)
-13) Install Redis server
-14) Install Passport Client Environment Variables
-15) Install Horizon
-16) Install Address Proofs
-17) Install Redis Bloom Filter module
-i) Install Everything
-v) Upgrade this node, or move it to a new server
-p) show daemon status
-w) restart all services
-r) reboot
-q) quit
-Choose what to do: "
-	read choice
-	echo
 	case $choice in
-		1) refresh_dependencies ; menu ;;
-		2) install_or_update_nethermind ; menu ;;
-		3) create_postgres_trustanchor_db ; menu ;;
-		4) setup_or_renew_ssl ; menu ;;
-		5) setup_nginx ; menu ;;
-		6) install_or_update_nodejs ; menu ;;
-		7) install_or_update_laravel ; menu ;;
-		8) refresh_static_nodes ; menu ;;
-		9) create_admin; menu ;;
-		10) regenerate_webhook_secret; menu ;;
-		11) regenerate_passport_secret; menu ;;
-		12) regenerate_encrypt_secret; menu ;;
-		13) install_redis; menu ;;
-		14) install_passport_client_env; menu ;;
-		15) install_horizon; menu ;;
-		16) install_addressproof; menu ;;
-		17) install_redis_bloom; menu ;;
-		"i") refresh_dependencies ; install_or_update_nethermind ; create_postgres_trustanchor_db  ; install_redis ; setup_or_renew_ssl ; setup_nginx ; install_or_update_nodejs ; install_or_update_laravel ; install_horizon ; install_redis_bloom ; refresh_static_nodes; menu ;;
-		"v") "$INSTALL_ROOT/scripts/upgrade-or-move.sh" || true ; menu ;;
-		"p") daemon_status ; menu ;;
-		"w") restart_all_services ; menu ;;
-		"q") exit 0; ;;
-		"r") reboot; ;;
+		v)
+			"$INSTALL_ROOT/scripts/upgrade-or-move.sh" || true
+			;;
+		1)
+			preflight_checks
+			;;
+		2)
+			refresh_dependencies
+			;;
+		3)
+			create_postgres_trustanchor_db
+			;;
+		4)
+			setup_chain_config
+			;;
+		5)
+			create_sealer_keypair
+			;;
+		6)
+			setup_or_renew_ssl
+			;;
+		7)
+			setup_nginx
+			;;
+		8)
+			start_services
+			;;
+		9)
+			full_laravel_setup
+			;;
+		10)
+			create_admin
+			;;
+		11)
+			install_horizon
+			;;
+		12)
+			install_passport_env
+			;;
+		13)
+			install_address_proofs
+			;;
+		14)
+			install_redis_bloom
+			;;
+		15)
+			refresh_static_nodes
+			;;
+		16)
+			regenerate_webhook_secret
+			;;
+		17)
+			update_chainspec
+			;;
+		18)
+			upgrade_php
+			;;
+		19)
+			upgrade_system
+			;;
+		19p)
+			KERNEL_FROM_PROPOSED=yes upgrade_system
+			;;
+		i)
+			full_install
+			;;
+		s)
+			show_status
+			;;
+		r)
+			restart_all_services
+			;;
+		st)
+			stop_services
+			;;
+		l)
+			echo -n "Which service? (press Enter for all services): "
+			read -r service
+			show_logs "${service:-nethermind}"
+			;;
+		u)
+			renew_ssl_certificate
+			;;
+		a)
+			setup_auto_renewal
+			;;
+		m)
+			run_migrations
+			;;
+		d)
+			seed_database
+			;;
+		k)
+			generate_app_key
+			;;
+		o)
+			install_passport
+			;;
+		e)
+			regenerate_encrypt_secret
+			;;
+		c)
+			clear_cache
+			;;
+		n)
+			install_node_deps
+			;;
+		p)
+			install_laravel_deps
+			;;
+		h)
+			health_check
+			;;
+		b)
+			backup_database
+			;;
+		t)
+			echo -n "Enter backup file path: "
+			read -r backup_file
+			restore_database "$backup_file"
+			;;
+		ur)
+			uninstall_redis
+			;;
+		up)
+			uninstall_postgresql
+			;;
+		un)
+			uninstall_nethermind
+			;;
+		ua)
+			echo_warn "This will uninstall ALL services: Redis, PostgreSQL, and Nethermind"
+			echo_warn "All data will be permanently deleted!"
+			echo ""
+			read -p "Are you absolutely sure? (Y/n): " -r confirm
+			echo
+			if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
+				uninstall_redis
+				uninstall_postgresql
+				uninstall_nethermind
+				echo_info "All services uninstalled"
+			else
+				echo_info "Uninstall cancelled"
+			fi
+			;;
+		q|x)
+			echo_info "Exiting..."
+			exit 0
+			;;
+		*)
+			echo_error "Invalid option"
+			;;
 	esac
+
+	echo ""
+	echo "Press Enter to continue..."
+	read -r
+	menu
 }
+
+# ============================================================================
+# MAIN EXECUTION
+# ============================================================================
 
 if [ $# -gt 0 ]; then
+	# Command-line mode
 	for func in $@; do
-		$func;
+		$func
 		RC=$?
 		if [ $RC -ne 0 ]; then
-			echo "$func returned $RC. Exiting."
+			echo_error "$func returned $RC. Exiting."
 			exit $RC
 		fi
 	done
-	echo "$@ - completed successfully"
+	echo_info "$@ - completed successfully"
 	exit 0
 fi
 
+# Interactive menu mode
 while [ 1 ]; do
 	menu
 done

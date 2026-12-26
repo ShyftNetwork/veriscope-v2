@@ -51,7 +51,6 @@ terraform/
 chains/
 docker-scripts/
 scripts/
-scripts-v2/
 
 # Build artifacts
 *.tar.gz

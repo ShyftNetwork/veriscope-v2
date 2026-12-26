@@ -56,11 +56,11 @@ health_check() {
         redis_ver=$(redis-server --version 2>/dev/null | sed -E 's/.*v=([0-9.]+).*/\1/')
         echo_info "✓ Redis is responding (${redis_ver:-unknown})"
         if [ -n "$redis_ver" ] && ! version_ge "$redis_ver" "${REDIS_MIN_VERSION:-8.2.6}"; then
-            echo_warn "⚠ Redis ${redis_ver} is below ${REDIS_MIN_VERSION:-8.2.6} (May 2026 RESTORE/RedisBloom RCE CVEs). Run: sudo scripts-v2/setup-vasp.sh install_redis"
+            echo_warn "⚠ Redis ${redis_ver} is below ${REDIS_MIN_VERSION:-8.2.6} (May 2026 RESTORE/RedisBloom RCE CVEs). Run: sudo scripts/setup-vasp.sh install_redis"
             all_healthy=false
         fi
         if [ -z "$REDISCLI_AUTH" ]; then
-            echo_warn "⚠ Redis accepts unauthenticated connections (no REDIS_PASSWORD in dashboard .env). Run: sudo scripts-v2/setup-vasp.sh install_redis"
+            echo_warn "⚠ Redis accepts unauthenticated connections (no REDIS_PASSWORD in dashboard .env). Run: sudo scripts/setup-vasp.sh install_redis"
         fi
 
         # Check bloom filter module
@@ -80,7 +80,7 @@ health_check() {
         php_ver=$(php -r 'echo PHP_VERSION;')
         echo_info "✓ PHP is functional (${php_ver})"
         if ! php_version_ge "$php_ver" "${PHP_MIN_VERSION:-8.4.27}"; then
-            echo_warn "⚠ PHP ${php_ver} is below ${PHP_MIN_VERSION:-8.4.27} (php2shell CVE-2026-109618/109619). Run: sudo scripts-v2/setup-vasp.sh upgrade_php"
+            echo_warn "⚠ PHP ${php_ver} is below ${PHP_MIN_VERSION:-8.4.27} (php2shell CVE-2026-109618/109619). Run: sudo scripts/setup-vasp.sh upgrade_php"
         fi
     else
         echo_error "✗ PHP is not functional"
@@ -90,19 +90,19 @@ health_check() {
     # Kernel (CVE-2026-46300 Fragnesia, local root; chained with php2shell)
     case "$(kernel_fragnesia_status 2>/dev/null)" in
         ok)         echo_info "✓ Kernel $(uname -r) contains the CVE-2026-46300 fix" ;;
-        vulnerable) echo_warn "⚠ Kernel $(uname -r) is below the CVE-2026-46300 (Fragnesia) fix. Run: sudo scripts-v2/setup-vasp.sh upgrade_system" ;;
+        vulnerable) echo_warn "⚠ Kernel $(uname -r) is below the CVE-2026-46300 (Fragnesia) fix. Run: sudo scripts/setup-vasp.sh upgrade_system" ;;
         *)          echo_warn "⚠ Kernel $(uname -r): unknown series, cannot verify CVE-2026-46300 fix" ;;
     esac
     case "$(kernel_tcp_uaf_status 2>/dev/null)" in
         ok)         echo_info "✓ Kernel $(uname -r) contains the CVE-2026-98432 (TCP UAF) fix" ;;
-        vulnerable) echo_warn "⚠ Kernel $(uname -r) lacks the CVE-2026-98432 (TCP UAF) fix. Run: sudo KERNEL_FROM_PROPOSED=yes scripts-v2/setup-vasp.sh upgrade_system" ;;
+        vulnerable) echo_warn "⚠ Kernel $(uname -r) lacks the CVE-2026-98432 (TCP UAF) fix. Run: sudo KERNEL_FROM_PROPOSED=yes scripts/setup-vasp.sh upgrade_system" ;;
         *)          echo_warn "⚠ Kernel $(uname -r): unknown series, cannot verify CVE-2026-98432 fix" ;;
     esac
     if [ -f /var/run/reboot-required ]; then
         echo_warn "⚠ Reboot required (pending kernel/security update)"
     fi
     if [ "$(sysctl -n net.mptcp.enabled 2>/dev/null)" = "1" ]; then
-        echo_warn "⚠ MPTCP is enabled; CVE-2026-98432 mitigation not applied. Run: sudo scripts-v2/setup-vasp.sh upgrade_system"
+        echo_warn "⚠ MPTCP is enabled; CVE-2026-98432 mitigation not applied. Run: sudo scripts/setup-vasp.sh upgrade_system"
     fi
 
     # Node.js
@@ -111,7 +111,7 @@ health_check() {
         node_ver=$(node --version | sed 's/^v//')
         echo_info "✓ Node.js is functional (v${node_ver})"
         if ! version_ge "$node_ver" "${NODE_MIN_VERSION:-22.23.4}"; then
-            echo_warn "⚠ Node.js v${node_ver} is below ${NODE_MIN_VERSION:-22.23.4} (Oct 2026 Brotli RCE, CVE-2026-111497). Run: sudo scripts-v2/setup-vasp.sh upgrade_system"
+            echo_warn "⚠ Node.js v${node_ver} is below ${NODE_MIN_VERSION:-22.23.4} (Oct 2026 Brotli RCE, CVE-2026-111497). Run: sudo scripts/setup-vasp.sh upgrade_system"
         fi
     else
         echo_error "✗ Node.js is not functional"

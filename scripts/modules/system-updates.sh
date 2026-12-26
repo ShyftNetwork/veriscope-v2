@@ -113,7 +113,7 @@ install_kernel_from_proposed() {
 	echo_info "Installing ${meta} from ${codename}-proposed (CVE-2026-98432 fix)..."
 
 	cat > /etc/apt/sources.list.d/veriscope-proposed-kernel.list <<EOF_SRC
-# Added by veriscope scripts-v2 (KERNEL_FROM_PROPOSED=yes) for CVE-2026-98432.
+# Added by veriscope scripts (KERNEL_FROM_PROPOSED=yes) for CVE-2026-98432.
 # Pinned to priority 100 in /etc/apt/preferences.d/veriscope-proposed-kernel.
 # Remove both files once Ubuntu promotes the fixed kernel to -security.
 deb http://archive.ubuntu.com/ubuntu ${codename}-proposed main restricted
@@ -141,7 +141,7 @@ apply_tcp_mitigation() {
 	cat > /etc/sysctl.d/99-cve-2026-98432.conf <<'SYSCTL'
 # Interim mitigation for CVE-2026-98432 (Linux IPv4 TCP use-after-free).
 # Reduces the chance of triggering the race; does not fully close the bug.
-# Managed by veriscope scripts-v2/modules/system-updates.sh
+# Managed by veriscope scripts/modules/system-updates.sh
 net.mptcp.enabled = 0
 net.ipv4.tcp_migrate_req = 0
 SYSCTL

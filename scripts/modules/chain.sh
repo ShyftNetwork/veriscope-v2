@@ -58,7 +58,7 @@ install_or_update_nethermind() {
 
     if ! test -s "/etc/systemd/system/nethermind.service"; then
         echo_info "Installing systemd unit for Nethermind"
-        cp scripts-v2/nethermind.service /etc/systemd/system/nethermind.service
+        cp scripts/nethermind.service /etc/systemd/system/nethermind.service
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/nethermind.service
         systemctl daemon-reload
     fi
@@ -173,7 +173,10 @@ refresh_static_nodes() {
     fi
 
     # Only now overwrite the destination
-    mv "$TEMP_FILE" "$DEST"
+    # Not mv: that would leave a file only root can read, and Nethermind runs as another user
+    cat "$TEMP_FILE" > "$DEST"
+    chmod 644 "$DEST"
+    rm -f "$TEMP_FILE"
     echo_info "Successfully updated with $enode_count static nodes"
     cat $DEST
 
