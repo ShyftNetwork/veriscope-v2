@@ -65,6 +65,8 @@ if (mix.inProduction()) {
       // Specify the locations of any files you want to scan for class names.
       paths: glob.sync([
 				path.join(__dirname, "resources/views/**/*.php"),
+				// Some controllers return HTML, such as the buttons in tables
+				path.join(__dirname, "app/**/*.php"),
 				path.join(__dirname, "resources/js/**/*.vue"),
 				path.join(__dirname, "resources/js/**/*.js"),
 				// These libraries add their own class names when the page runs. Without
