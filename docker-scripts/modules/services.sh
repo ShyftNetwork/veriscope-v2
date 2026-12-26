@@ -19,6 +19,13 @@ source "${SCRIPT_DIR}/docker-ops.sh"
 # LARAVEL SETUP AND CONFIGURATION
 # ============================================================================
 
+restart_app_for_new_key() {
+    # The websocket server and Horizon read the application key only when they start. With the
+    # old one, the browser gets "Invalid Signature" and pages miss every live update.
+    echo_info "Restarting the app so that it uses the new key..."
+    docker compose -f "$COMPOSE_FILE" restart app
+}
+
 # Full Laravel setup (similar to install_or_update_laravel)
 # Comprehensive setup including dependencies, migrations, seeding, and asset building
 # Returns: 0 on success, 1 on failure
@@ -64,6 +71,8 @@ full_laravel_setup() {
 
         echo_info "Generating encryption key..."
         docker compose -f "$COMPOSE_FILE" exec -T app php artisan encrypt:generate
+
+        restart_app_for_new_key || return 1
     fi
 
     echo_info "Installing Node.js dependencies..."
@@ -85,6 +94,7 @@ full_laravel_setup() {
 generate_app_key() {
     echo_info "Generating Laravel application key..."
     docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
+    restart_app_for_new_key || return 1
     echo_info "Application key generated"
 }
 

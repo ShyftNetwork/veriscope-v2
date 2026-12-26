@@ -133,8 +133,10 @@ seed_database() {
 generate_app_key() {
     echo_info "Generating Laravel APP_KEY..."
     pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
-    su $SERVICE_USER -c "php artisan key:generate"
+    su $SERVICE_USER -c "php artisan key:generate --force"
     popd >/dev/null
+    # The websocket server and Horizon read the key only when they start
+    systemctl restart ta-wss horizon 2>/dev/null || true
     echo_info "APP_KEY generated"
     return 0
 }
