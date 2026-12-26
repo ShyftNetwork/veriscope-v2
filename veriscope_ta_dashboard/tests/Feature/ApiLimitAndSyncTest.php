@@ -20,8 +20,8 @@ class ApiLimitAndSyncTest extends TestCase
     {
         Passport::actingAs(User::create(['email' => 'limit@example.test', 'first_name' => 'T', 'last_name' => 'A', 'password' => 'x'])->fresh());
 
-        for ($i = 1; $i <= 50; $i++) {
-            $this->getJson('/api/v1/countries')->assertOk()->assertHeader('X-RateLimit-Remaining', 50 - $i);
+        for ($i = 1; $i <= 200; $i++) {
+            $this->getJson('/api/v1/countries')->assertOk()->assertHeader('X-RateLimit-Remaining', 200 - $i);
         }
         $this->getJson('/api/v1/countries')->assertStatus(429);
     }
