@@ -3,6 +3,7 @@
 namespace App\Plugins\SystemChecks\Checks;
 
 use App\Plugins\SystemChecks\Check;
+use App\Support\LatestBlock;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Config;
@@ -76,6 +77,10 @@ class EthSyncCheck implements Check
             // If eth_syncing returns false, node is synced - use current block as highest
             // Otherwise, get highestBlock from sync status
             if ($syncStatus === false) {
+                if ($problem = LatestBlock::problem($client)) {
+                    $result['message'] = $problem;
+                    return $result;
+                }
                 $highestBlockNumber = $currentBlockNumber;
             } else {
                 $highestBlockNumber = hexdec($syncStatus['highestBlock']);
