@@ -544,6 +544,9 @@ class TrustAnchorController extends Controller
             return response()->json([]);
           }
 
+          // oldest first; without a fixed order, pages can repeat or miss records
+          $paginatedTemplates = $paginatedTemplates->orderBy('id');
+
           // apply pagination
           if($perPage !== -1) {
             $paginatedTemplates = $paginatedTemplates->offset(($page-1) * $perPage)->limit($perPage)->get();

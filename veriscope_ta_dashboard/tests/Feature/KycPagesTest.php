@@ -52,6 +52,21 @@ class KycPagesTest extends TestCase
         $this->assertStringContainsString('order by "coin_token" desc, "id" asc', implode("\n", $sql));
     }
 
+    public function test_given_25_records_when_a_partner_system_reads_them_by_page_then_each_comes_once_oldest_first(): void
+    {
+        $sql = [];
+        DB::listen(function ($query) use (&$sql) { $sql[] = $query->sql; });
+        $ids = [];
+        foreach ([1, 2, 3] as $page) {
+            $answer = $this->getJson("/api/v1/server/get_kyc_templates?searchTerm=0xhash&perPage=10&page=$page")->assertOk()->assertJson(['totalRecords' => 25]);
+            array_push($ids, ...array_column($answer->json('rows'), 'id'));
+        }
+
+        $this->assertSame(range(1, 25), $ids);
+        // SQLite returns this order by itself, PostgreSQL does not
+        $this->assertStringContainsString('order by "id" asc limit 10', implode("\n", $sql));
+    }
+
     public function test_given_an_address_with_capitals_when_searching_without_them_then_it_is_found(): void
     {
         $this->assertSame([7], $this->ids(['searchTerm' => '0xabcdef']));
