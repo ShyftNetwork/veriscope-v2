@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs all fast tests. Nothing is installed or changed on this computer or on a server.
+# Runs all fast tests. Only vendor and node_modules change: they get the versions of the lock files.
 #   tests/run.sh                      everything
 #   tests/run.sh dashboard scripts    only these: dashboard, node, scripts, ansible, repo
 cd "$(dirname "$0")/.." || exit 1
@@ -10,13 +10,13 @@ need() { command -v "$1" > /dev/null || { echo "$1 is not installed"; return 1; 
 dashboard() {
     need php && php -r 'exit(PHP_VERSION_ID < 80401 ? 1 : 0);' || { echo "PHP 8.4.1 or later is needed"; return 1; }
     cd veriscope_ta_dashboard || return 1
-    [ -d vendor ] || composer install --no-interaction --no-progress -q || return 1
+    need composer && composer install --no-interaction --no-progress -q || return 1
     php -d error_reporting=8191 vendor/bin/phpunit --do-not-cache-result --testdox
 }
 node_tests() {
     need node || return 1
     cd veriscope_ta_node || return 1
-    [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund --silent || return 1
+    npm ci --ignore-scripts --no-audit --no-fund --silent || return 1
     node --test --test-reporter=spec test/*.test.js
 }
 repo() { need node && node --test --test-reporter=spec tests/repo/*.test.js; }
