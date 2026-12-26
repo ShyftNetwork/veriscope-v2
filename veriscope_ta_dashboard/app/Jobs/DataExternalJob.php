@@ -64,15 +64,21 @@ class DataExternalJob implements ShouldQueue
         // First, so that a quick answer finds it
         $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
 
-        WebhookCall::create()
-        ->url($url)
-        ->meta(['counterparty' => true, 'invokedMethod' => $this->invokedMethod, 'hasState' => true])
-        ->payload([
-          "eventType" => $this->invokedMethod,
-          "kycTemplate" => $kycTemplateJSON['data']
-        ])
-        ->doNotSign()
-        ->dispatch();
+        try {
+          WebhookCall::create()
+          ->url($url)
+          ->meta(['counterparty' => true, 'invokedMethod' => $this->invokedMethod, 'hasState' => true])
+          ->payload([
+            "eventType" => $this->invokedMethod,
+            "kycTemplate" => $kycTemplateJSON['data']
+          ])
+          ->doNotSign()
+          ->dispatch();
+        } catch (\Throwable $e) {
+          // For example a partner without an API_URL. As failed, the operator hears about it.
+          Log::error("{$this->invokedMethod} not sent for {$this->model->attestation_hash}: {$e->getMessage()}");
+          $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_FAILED");
+        }
 
 
       }

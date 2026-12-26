@@ -298,6 +298,13 @@ class KycExchangeTest extends TestCase
         $this->assertSame('OR_DATA_REQ_RECEIVED', $this->record('sender')->webhook_status);
     }
 
+    public function test_given_a_partner_without_an_address_when_sending_then_it_counts_as_failed(): void
+    {
+        DB::table('trust_anchor_extra_data_uniques')->where('key_value_pair_name', 'API_URL')->update(['key_value_pair_value' => '']);
+        $this->when('receiver');
+        $this->assertSame('BE_DATA_FAILED', $this->record('receiver')->webhook_status);
+    }
+
     public function test_given_kyc_data_that_an_earlier_version_left_unsent_when_retried_then_it_is_sent(): void
     {
         $this->both_send_their_kyc_data();
