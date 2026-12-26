@@ -72,6 +72,32 @@
       become: true
       when: operation in ['install', 'update']
 
+    # Earlier versions used the php-fpm.sock link. PHP cannot repair it when it breaks, for
+    # example after a power cut, and then every page is a 502.
+    - name: Look for the nginx config - Install TA Dashboard app
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/ta-dashboard.conf
+        follow: true
+      register: dashboard_nginx_conf
+      become: true
+      when: operation == 'update'
+
+    - name: Point nginx at the PHP 8.4 socket - Install TA Dashboard app
+      ansible.builtin.replace:
+        path: "{{ dashboard_nginx_conf.stat.lnk_source | default('/etc/nginx/sites-enabled/ta-dashboard.conf') }}"
+        regexp: 'unix:[^;]*/php-fpm\.sock'
+        replace: unix:/run/php/php8.4-fpm.sock
+      become: true
+      register: nginx_php_socket
+      when: operation == 'update' and dashboard_nginx_conf.stat.exists
+
+    - name: Reload nginx - Install TA Dashboard app
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      become: true
+      when: operation == 'update' and nginx_php_socket is changed
+
     - name: Restart php-fpm with these settings - Install TA Dashboard app
       ansible.builtin.systemd:
         name: php8.4-fpm

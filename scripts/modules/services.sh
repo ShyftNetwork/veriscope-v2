@@ -45,9 +45,19 @@ fix_dashboard_permissions() {
     popd >/dev/null
 }
 
+# Earlier versions used the php-fpm.sock link. PHP cannot repair it when it breaks, for
+# example after a power cut, and then every page is a 502.
+fix_nginx_php_socket() {
+    local cfg=/etc/nginx/sites-enabled/ta-dashboard.conf
+    grep -q '/php-fpm\.sock' "$cfg" 2>/dev/null || return 0
+    sed -i --follow-symlinks 's#unix:[^;]*/php-fpm\.sock#unix:/run/php/php8.4-fpm.sock#' "$cfg"
+    nginx -t && systemctl reload-or-restart nginx
+}
+
 # For an upgrade in place (UPGRADE.md): settings that the new code alone does not change
 update_service_files() {
     fix_service_units
+    fix_nginx_php_socket
     fix_dashboard_permissions
     systemctl enable nethermind 2>/dev/null || true
     # Earlier versions could leave this readable for root only, and then Nethermind has no peers
