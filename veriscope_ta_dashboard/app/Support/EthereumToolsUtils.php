@@ -486,7 +486,9 @@ class EthereumToolsUtils
       $result = openssl_decrypt(self::hexToStr($encryptedData), $cipher, self::hexToStr($ekey), $options=OPENSSL_RAW_DATA, self::hexToStr($iv));
 
 
-      if(openssl_error_string() !== false && openssl_error_string() !== "error:0909006C:PEM routines:get_name:no start line"){
+      // Not openssl_error_string(): it also returns errors of earlier, unrelated calls, such as
+      // the check of the API token
+      if($result === false){
         throw new \Exception("Could not Decrypt data", 1);
       }
 
