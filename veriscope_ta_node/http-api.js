@@ -20,6 +20,7 @@ keyv.on('error', err => {
   logger.error('Keyv Redis connection error:', err);
 });
 const { installAuth } = require('./lib/auth');
+const { isLastAttempt } = require('./lib/transactions');
 const utility = require('./utility');
 
 
@@ -182,7 +183,12 @@ ethereumEvents.on('block.confirmed', async (blockNumber, events, done) => {
   //set startBlock
   logger.info(`block.confirmed`);
   logger.info(`startBlock: ${blockNumber}`);
-  await keyv.set('startBlock', blockNumber);
+  // Only the restart position: the next block writes it again
+  try {
+    await keyv.set('startBlock', blockNumber);
+  } catch (err) {
+    logger.error('startBlock not saved: ' + err.message);
+  }
   pipe(events, done)
 });
 
@@ -656,7 +662,7 @@ app.listen(httpPort, process.env.HTTP_API_HOST || '0.0.0.0', async () => {
     // Keep startBlock: if the chain is not ready yet this process stops here, and without
     // startBlock the next start would send every old event again
     await keyv.delete(`nonceCount_${addr}`);
-    let nonceCount = await provider.getTransactionCount(addr);
+    let nonceCount = await provider.getTransactionCount(addr, 'pending');
     await keyv.set(`nonceCount_${addr}`, nonceCount);
    });
   logger.info('listening on ' + httpPort);
@@ -697,7 +703,9 @@ queue.taSetAttestationStatusCheck.on('completed', function(job, response) {
 });
 
 queue.taSetAttestationStatusCheck.on('failed', function(job, err) {
-  queue.taEmptyTransaction.add(job.data, services.bull.opts);
+  if (isLastAttempt(job)) {
+    queue.taEmptyTransaction.add(job.data, services.bull.opts);
+  }
   // A job failed.
   logger.error('taSetAttestationStatusCheck: failed job err', err);
 });

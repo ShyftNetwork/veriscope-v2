@@ -69,6 +69,7 @@ function hexToAscii(hex) {
   return out;
 }
 function asciiToHex(str) {
+  if (!str) return '0x00'; // as web3 did; String(undefined) would write the word "undefined" on chain
   let hex = '';
   for (const ch of String(str)) hex += ch.charCodeAt(0).toString(16).padStart(2, '0');
   return '0x' + hex;

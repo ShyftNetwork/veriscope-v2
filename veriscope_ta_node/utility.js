@@ -1,4 +1,5 @@
 const { ethers, normalizePrivateKey, privateKeyForAddress, makeProvider, toJsonSafe, hexToAscii, asciiToHex, bytesToHex } = require('./lib/eth');
+const { sendWithNonce, isStuck } = require('./lib/transactions');
 const pako = require('pako');
 const axios = require('axios');
 const winston = require('winston');
@@ -7,6 +8,8 @@ const _ = require('underscore');
 dotenv.config();
 const Keyv = require('keyv');
 const keyv = new Keyv(process.env.REDIS_URI);
+// Without a listener a short Redis outage ends the process
+keyv.on('error', err => logger.error('Keyv Redis connection error: ' + (err && err.message)));
 
 
 const testNetHttpUrl = process.env.HTTP;
@@ -656,17 +659,14 @@ module.exports =   {
         //put your address private key
         let signer = new ethers.Wallet(normalizePrivateKey(taPk), provider);
         let addr   = await signer.getAddress();
-        let nonceCount = await keyv.get(`nonceCount_${addr}`);
         //reconfig your contract connect with a new signer
         let TrustAnchorExtraData_UniqueWithAccount = TrustAnchorExtraData_Unique.connect(signer);
         try{
-            result = await TrustAnchorExtraData_UniqueWithAccount.setTrustAnchorKeyValuePair(key_name, key_value, { nonce: nonceCount } );
+            result = await sendWithNonce(keyv, provider, addr, nonce =>
+              TrustAnchorExtraData_UniqueWithAccount.setTrustAnchorKeyValuePair(key_name, key_value, { nonce }));
         }catch(e){
             logger.error('setTrustAnchorKeyValuePair error , account : ' + account + ' : ' + (e.shortMessage || e.code));
         }
-        nonceCount++;
-        //set nonceCount
-        await keyv.set(`nonceCount_${addr}`, nonceCount);
 
         if (result == 'none') {
             var obj = { user_id: user_id, message: "ta-set-key-value-pair", data: 'fail' };
@@ -713,13 +713,12 @@ module.exports =   {
           //put your address private key
           let signer = new ethers.Wallet(normalizePrivateKey(taPk), provider);
           let addr   = await signer.getAddress();
-          let nonceCount = await keyv.get(`nonceCount_${addr}`);
           //reconfig your contract connect with a new signer
           let TrustAnchorStorageWithAccount = TrustAnchorStorage.connect(signer);
-          result = await TrustAnchorStorageWithAccount.setAttestation(
+          result = await sendWithNonce(keyv, provider, addr, nonce => TrustAnchorStorageWithAccount.setAttestation(
             user_address, jurisdiction, effective_time, expiry_time, public_data, documents_matrix_encrypted, availability_address_encrypted, is_managed,
-            { nonce: nonceCount}
-          );
+            { nonce }
+          ));
           logger.debug('setAttestation result');
           logger.debug(result);
 
@@ -736,10 +735,6 @@ module.exports =   {
           result['value'] = Number(result['value']);
           logger.debug(result);
           var obj = { user_id: user_id, message: "ta-set-attestation", data: result};
-          nonceCount++;
-          //set nonceCount
-          await keyv.set(`nonceCount_${addr}`, nonceCount);
-
           return obj;
     },
     trustAnchorGetAttestationArrayForUserAccount: async function (account) {
@@ -751,6 +746,9 @@ module.exports =   {
         var obj = {request: 'ta-get-attestation-array-for-user-account', result: result};
         this.sendWebhookMessage(obj);
 
+    },
+    isStuck: function (tx) {
+      return isStuck(provider, tx);
     },
     createEmpyTransaction: async function (ta_address, nonce, chainId) {
 
