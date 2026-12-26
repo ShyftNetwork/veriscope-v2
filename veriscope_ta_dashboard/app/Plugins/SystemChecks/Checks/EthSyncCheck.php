@@ -16,12 +16,20 @@ class EthSyncCheck implements Check
 
     public function run()
     {
-        $redis = new \Redis();
-        $redis->connect(env('REDIS_HOST'), env('REDIS_PORT'));
-        $redis->setOption(\Redis::OPT_PREFIX, '');
-
         $result = ['success' => false, 'message' => ''];
         $path = base_path('../veriscope_ta_node/.env');
+
+        // The TA node's own keys have no prefix, so this does not use Laravel's connection
+        $redis = new \Redis();
+        try {
+            $redis->connect(config('database.redis.default.host'), (int) config('database.redis.default.port'));
+            if ($password = config('database.redis.default.password')) {
+                $redis->auth($password);
+            }
+        } catch (\RedisException $e) {
+            $result['message'] = 'Redis not running due to error: ' . $e->getMessage();
+            return $result;
+        }
 
         try {
             // Check if the .env file exists
