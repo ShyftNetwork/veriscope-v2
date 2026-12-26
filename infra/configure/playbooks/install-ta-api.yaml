@@ -3,7 +3,7 @@
   hosts: web
   gather_facts: true
   vars:
-    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=20 chars=ascii_letters,digits', seed=inventory_hostname) }}"
+    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=64 chars=ascii_letters,digits') }}"
   tasks:
     - name: Check inputs - Install TA API
       ansible.builtin.assert:
@@ -28,6 +28,20 @@
     - name: Validate TA account details - Install TA API
       ansible.builtin.import_tasks: ../tasks/validate-input-ta-account-details.yaml
 
+    # The template has no Redis password. If Redis already has one, the node needs it to start.
+    - name: Read the current Redis address - Install TA API
+      ansible.builtin.shell: |
+        uri=$(sed -n 's/^REDIS_URI=//p' {{ api_config_path }} 2>/dev/null | tail -1)
+        pass=$(sed -n 's/^requirepass //p' /etc/redis/redis.conf 2>/dev/null | tail -1 | tr -d '"')
+        if [ -n "$uri" ]; then echo "$uri"
+        elif [ -n "$pass" ]; then echo "redis://:$pass@127.0.0.1:6379"
+        fi
+      register: current_redis_uri
+      changed_when: false
+      failed_when: false
+      become: true
+      no_log: true
+
     # No harm copying this file over and over. In fact, it might be necessary
     # to copy this file in case of changes in contracts. However, the trust anchor PK,
     # account, prefname etc. should be preserved as it is supplied by the user.
@@ -46,6 +60,14 @@
         group: veris
       when: operation in ['install', 'update']
     
+    - name: Keep the current Redis address - Install TA API
+      ansible.builtin.lineinfile:
+        path: "{{ api_config_path }}"
+        regexp: '^REDIS_URI='
+        line: "REDIS_URI={{ current_redis_uri.stdout_lines | last }}"
+      no_log: true
+      when: operation in ['install', 'update'] and current_redis_uri.stdout_lines | default([]) | length > 0
+
     - name: Ensure webhook client secret key is in the file with no value in TA API config file
       ansible.builtin.replace:
         path: "{{ api_config_path }}"
@@ -60,10 +82,22 @@
         line: 'WEBHOOK_CLIENT_SECRET={{ webhook_client_secret }}'
       when: operation in ['install', 'update']
 
+    - name: Keep the signing key private - Install TA API
+      ansible.builtin.file:
+        path: "{{ api_config_path }}"
+        owner: "{{ service_user }}"
+        group: www-data
+        mode: '0640'
+      become: true
+      when: operation in ['install', 'update']
+
     - name: npm install - Install TA API
       community.general.npm:
         path:  "{{ api_root }}"
-        state: latest
+        # "latest" runs npm update, which ignores the lock file
+        ci: true
+      environment:
+        NPM_CONFIG_LEGACY_PEER_DEPS: "true"
       when: operation in ['install', 'update']
 
     - name: Create ta-node services configs
@@ -77,10 +111,30 @@
         - ta-node-1
       when: operation == 'install'
 
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    - name: Let services keep trying to start - Install TA API
+      ansible.builtin.lineinfile:
+        path: "/etc/systemd/system/{{ item }}.service"
+        regexp: '^RestartSec='
+        insertafter: '^Restart='
+        line: RestartSec=5
+      become: true
+      with_items: [ta-node-1]
+      when: operation == 'update'
+
     - name: Force systemd to reload configs - Install TA API
       ansible.builtin.systemd:
         daemon_reload: yes
       become: true
+      when: operation in ['install', 'update']
+
+    # systemd refuses to start a service that crashed several times, for example while its
+    # packages were missing during a reinstall
+    - name: Clear earlier failures of ta-node services - Install TA API
+      ansible.builtin.command: systemctl reset-failed ta-node-1
+      become: true
+      changed_when: false
+      failed_when: false
       when: operation == 'install'
 
     - name: Enable and restart ta-node services - Install TA API

@@ -1,17 +1,15 @@
-const Web3 = require('web3');
-const BN = require('bn.js');
-const ethers = require("ethers");
+const { ethers, normalizePrivateKey, privateKeyForAddress, makeProvider, toJsonSafe, hexToAscii, asciiToHex, bytesToHex } = require('./lib/eth');
+const { sendWithNonce, isStuck } = require('./lib/transactions');
 const pako = require('pako');
-const web3_eth_abi = require("web3-eth-abi");
 const axios = require('axios');
-const EthCrypto = require('eth-crypto');
-const EthUtil = require('ethereumjs-util');
 const winston = require('winston');
 const dotenv = require('dotenv');
 const _ = require('underscore');
 dotenv.config();
 const Keyv = require('keyv');
 const keyv = new Keyv(process.env.REDIS_URI);
+// Without a listener a short Redis outage ends the process
+keyv.on('error', err => logger.error('Keyv Redis connection error: ' + (err && err.message)));
 
 
 const testNetHttpUrl = process.env.HTTP;
@@ -24,14 +22,13 @@ const versionCodeLength = 4;
 const coinTypeLength = 32;
 const coinAddressHexLengthLength = 2;
 
-let provider = new ethers.providers.JsonRpcProvider(process.env.HTTP);
-let trustAnchorWallet = new ethers.Wallet(((process.env.TRUST_ANCHOR_PK).split(','))[0], provider);
+let provider = makeProvider(process.env.HTTP);
+let trustAnchorWallet = new ethers.Wallet(normalizePrivateKey(((process.env.TRUST_ANCHOR_PK).split(','))[0]), provider);
 let trustAnchorAccount = ((process.env.TRUST_ANCHOR_ACCOUNT).split(','))[0];
 
-let web3 = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
-
-const web3HttpProvider = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
-const web3WsProvider = new Web3(new Web3.providers.WebsocketProvider(testNetWsUrl));
+// ABI shape of the on-chain DocumentsMatrixStruct (unchanged from the web3 version)
+const abiCoder = ethers.AbiCoder.defaultAbiCoder();
+const DOCUMENTS_MATRIX_TYPE = 'tuple(uint256 bitsMatrix, uint16 versionCode, bytes encryptedData)';
 
 function attachedContract(addr, fn) {
   artifact = require(process.env.CONTRACTS+fn);
@@ -72,10 +69,9 @@ logger.add(new winston.transports.Console({
     format: winston.format.simple(),
 }));
 
-function bufferToHex(buffer) {
-    var result = EthUtil.bufferToHex(buffer);
-
-    return result;
+// Build the 256-bit document matrix bitmask from a bit string (MSB first)
+function bitStringToBigInt(bits) {
+    return BigInt('0b' + bits);
 }
 
 module.exports =   {
@@ -90,18 +86,14 @@ module.exports =   {
 
           let unzippedEncodedDocumentsMatrix = "0x" + inflatedToHex;
 
-          let decodedDocumentsMatrix = web3_eth_abi.decodeParameter(
-              {
-                  "DocumentsMatrixStruct": {
-                      "bitsMatrix": 'uint256',
-                      "versionCode": 'uint16',
-                      "encryptedData": 'bytes'
-                  }
-              },
-              unzippedEncodedDocumentsMatrix
-          );
+          const [decoded] = abiCoder.decode([DOCUMENTS_MATRIX_TYPE], unzippedEncodedDocumentsMatrix);
 
-          return decodedDocumentsMatrix;
+          // Same shape web3's decodeParameter produced: uints as decimal strings, bytes as hex
+          return {
+              bitsMatrix: decoded.bitsMatrix.toString(),
+              versionCode: Number(decoded.versionCode),
+              encryptedData: decoded.encryptedData
+          };
 
       } catch (err) {
           logger.error(err);
@@ -113,7 +105,7 @@ module.exports =   {
 
       if (_dataTemplate.versionCode == 2 || _dataTemplate.versionCode == 3) {
 
-          let bytesDocumentMatrixEncodedPacked = ethers.utils.toUtf8String(_dataTemplate.encryptedData);
+          let bytesDocumentMatrixEncodedPacked = ethers.toUtf8String(_dataTemplate.encryptedData);
 
           let encodedDocumentMatrixDataPacked = JSON.parse(bytesDocumentMatrixEncodedPacked);
 
@@ -125,10 +117,11 @@ module.exports =   {
 
     },
     contractInterface: function(contract) {
-      return new ethers.utils.Interface(contract.abi);
+      return new ethers.Interface(contract.abi);
     },
     unpackCryptoAddress: function (decodeDocumentMatrix) {
-      return ethers.utils.toUtf8String(decodeDocumentMatrix.data);
+      // v2 documents store JSON.stringify(Buffer) => {"type":"Buffer","data":[...]}
+      return ethers.toUtf8String(Uint8Array.from(decodeDocumentMatrix.data));
     },
     unpackDocumentsMatrixEncrypted: function(documentMatrix) {
 
@@ -142,7 +135,7 @@ module.exports =   {
     },
     packDocumentsMatrixEncrypted: function (address) {
 
-        let addressBuffer = new Buffer(address);
+        let addressBuffer = Buffer.from(address);
 
         let travelRuleTemplate = this.createTravelRuleTemplate(addressBuffer);
 
@@ -153,16 +146,16 @@ module.exports =   {
         return encodedDocument;
     },
     convertComponentsFromHex: function (hex) {
-        return web3.utils.hexToAscii(hex);
+        return hexToAscii(hex);
     },
+    // Returns a hex string. The web3 version returned a number[]; ethers v6
+    // only accepts hex strings or Uint8Array for bytes parameters, and a hex
+    // string also survives the JSON round trip through the Redis job queue.
     convertToByte32: function (string) {
-        var temp = web3.utils.asciiToHex(string);
-        temp = web3.utils.hexToBytes(temp);
-        return temp;
+        return asciiToHex(string);
     },
     convertFromByte32: function (string) {
-      var temp = web3.utils.bytesToHex(string);
-      return web3.utils.hexToAscii(temp);
+      return hexToAscii(bytesToHex(string));
     },
     createTravelRuleTemplate: function (_documentMatrixDataBytes) {
 
@@ -177,7 +170,7 @@ module.exports =   {
         }
         documentsMatrixBitString += "0";
 
-        let documentMatrixBignum = new BN(documentsMatrixBitString, 2);
+        let documentMatrixBignum = bitStringToBigInt(documentsMatrixBitString);
 
         let versionCode = 2;
 
@@ -185,37 +178,37 @@ module.exports =   {
     },
     formatAndPadVersionCodeTo64Bits: function (_versionCode) {
 
-        return ethers.utils.hexZeroPad(ethers.utils.hexlify(_versionCode), versionCodeLength);
+        return ethers.zeroPadValue(ethers.toBeHex(_versionCode), versionCodeLength);
     },
     formatGenericAddressToBytes: function (_coinAddress) {
         let output = 0x0;
         let outputLength = 0;
 
-        if (ethers.utils.isHexString(_coinAddress)) {
-            let addressBigNumberHex = ethers.utils.hexlify(_coinAddress);
-            let coinAddressHexLength = ethers.utils.hexDataLength(addressBigNumberHex);
+        if (ethers.isHexString(_coinAddress)) {
+            let addressBigNumberHex = ethers.hexlify(_coinAddress);
+            let coinAddressHexLength = ethers.dataLength(addressBigNumberHex);
 
             output = addressBigNumberHex;
 
-            outputLength = ethers.utils.hexZeroPad(ethers.utils.hexlify(coinAddressHexLength), 2);
+            outputLength = ethers.zeroPadValue(ethers.toBeHex(coinAddressHexLength), 2);
 
         } else {
 
-            let addressStringToHex = ethers.utils.hexlify(ethers.utils.toUtf8Bytes(_coinAddress));
-            let coinAddressHexLength = ethers.utils.hexDataLength(addressStringToHex);
+            let addressStringToHex = ethers.hexlify(ethers.toUtf8Bytes(_coinAddress));
+            let coinAddressHexLength = ethers.dataLength(addressStringToHex);
 
             output = addressStringToHex;
 
-            outputLength = ethers.utils.hexZeroPad(ethers.utils.hexlify(coinAddressHexLength), 2);
+            outputLength = ethers.zeroPadValue(ethers.toBeHex(coinAddressHexLength), 2);
         }
 
         return {"bytesLength": outputLength, "bytesOutput": output};
     },
     formatAndPadCoinTypeTo256Bits: function (_coinType) {
 
-        let coinTypeBigNumberHex = ethers.utils.formatBytes32String(_coinType);
+        let coinTypeBigNumberHex = ethers.encodeBytes32String(_coinType);
 
-        return ethers.utils.hexZeroPad(coinTypeBigNumberHex, 32);
+        return ethers.zeroPadValue(coinTypeBigNumberHex, 32);
     },
     createTravelRuleV3Template: function(_coinAddress, _coinType) {
         let documentsMatrixBitString = "";
@@ -243,41 +236,44 @@ module.exports =   {
         let outputAddressBytesLength = outputAddressDict.bytesLength;
         let outputAddressHex = outputAddressDict.bytesOutput;
 
-        let outputAddressBytesLengthDecoded = ethers.BigNumber.from(outputAddressBytesLength);
+        // Keep a Uint8Array here: encodeDocumentMatrixInPlace JSON-encodes it and the
+        // on-chain format is the JSON of a Uint8Array ({"0":..,"1":..}), as produced by
+        // ethers v5's concat(). Must stay byte-for-byte compatible with existing attestations.
+        let documentMatrixDataBytes = ethers.getBytes(ethers.concat([versionCodePaddedAndFormatted, coinTypePaddedAndFormatted, outputAddressBytesLength, outputAddressHex]));
 
-        let documentMatrixDataBytes = ethers.utils.concat([versionCodePaddedAndFormatted, coinTypePaddedAndFormatted, outputAddressBytesLength, outputAddressHex]);
-
-        let documentMatrixBignum = new BN(documentsMatrixBitString, 2);
-
-        let hexlifiedData = ethers.utils.hexlify(documentMatrixDataBytes);
-
-        let dict = {"bitsMatrix" : documentMatrixBignum, "versionCode" : versionCode, "documentMatrixDataBytes" : documentMatrixDataBytes};
+        let documentMatrixBignum = bitStringToBigInt(documentsMatrixBitString);
 
         return {"bitsMatrix" : documentMatrixBignum, "versionCode" : versionCode, "documentMatrixDataBytes" : documentMatrixDataBytes};
     },
     decodeTravelRuleV3Template: function (_documentMatrixData) {
 
-        let hexlifiedData = ethers.utils.hexlify(_documentMatrixData);
+        // _documentMatrixData arrives as number[] (Object.values of the stored JSON) or bytes
+        let hexlifiedData = typeof _documentMatrixData === 'string'
+            ? ethers.hexlify(_documentMatrixData)
+            : ethers.hexlify(Uint8Array.from(_documentMatrixData));
 
-        let versionCode = ethers.utils.hexDataSlice(hexlifiedData, 0, versionCodeLength);
+        let versionCode = ethers.dataSlice(hexlifiedData, 0, versionCodeLength);
 
-        let coinType = ethers.utils.hexDataSlice(hexlifiedData, versionCodeLength, versionCodeLength + coinTypeLength);
+        let coinType = ethers.dataSlice(hexlifiedData, versionCodeLength, versionCodeLength + coinTypeLength);
 
-        let coinAddressHexLength = ethers.utils.hexDataSlice(hexlifiedData, versionCodeLength + coinTypeLength, versionCodeLength + coinTypeLength + coinAddressHexLengthLength);
+        let coinAddressHexLength = ethers.dataSlice(hexlifiedData, versionCodeLength + coinTypeLength, versionCodeLength + coinTypeLength + coinAddressHexLengthLength);
 
-        let decodedVersionCode = ethers.BigNumber.from(ethers.utils.hexStripZeros(versionCode));
+        let decodedVersionCode = Number(ethers.toBigInt(versionCode));
 
-        let decodedCoinType = ethers.utils.parseBytes32String(coinType);
+        let decodedCoinType = ethers.decodeBytes32String(coinType);
         let decodedCoinAddressHexLength = parseInt(coinAddressHexLength);
 
-        let coinAddress = ethers.utils.hexDataSlice(hexlifiedData, versionCodeLength + coinTypeLength + coinAddressHexLengthLength, versionCodeLength + coinTypeLength +  + coinAddressHexLengthLength + decodedCoinAddressHexLength);
+        let coinAddress = ethers.dataSlice(hexlifiedData, versionCodeLength + coinTypeLength + coinAddressHexLengthLength, versionCodeLength + coinTypeLength + coinAddressHexLengthLength + decodedCoinAddressHexLength);
 
-        let baseOffset = ethers.utils.hexDataLength(coinAddress) - decodedCoinAddressHexLength;
+        let baseOffset = ethers.dataLength(coinAddress) - decodedCoinAddressHexLength;
 
-        let decodedAddress = ethers.utils.hexDataSlice(coinAddress, baseOffset);
+        let decodedAddress = ethers.dataSlice(coinAddress, baseOffset);
 
+        // Decode as UTF-8 only if the bytes are valid UTF-8 (a bech32/base58 address);
+        // otherwise keep the raw hex (an EVM address). ethers v5 behaved the same way
+        // because any invalid byte threw and the catch below kept the hex.
         try {
-            decodedAddress = ethers.utils.toUtf8String(decodedAddress, true);
+            decodedAddress = ethers.toUtf8String(decodedAddress, ethers.Utf8ErrorFuncs.error);
         } catch (TypeError) {
 
         }
@@ -290,7 +286,7 @@ module.exports =   {
 
             let encodedDocumentMatrixDataPacked = JSON.stringify(_dataTemplate.documentMatrixDataBytes);
 
-            let bytesDocumentMatrixEncodedPacked = ethers.utils.toUtf8Bytes(encodedDocumentMatrixDataPacked);
+            let bytesDocumentMatrixEncodedPacked = ethers.toUtf8Bytes(encodedDocumentMatrixDataPacked);
 
             _dataTemplate["encryptedData"] = bytesDocumentMatrixEncodedPacked;
 
@@ -301,19 +297,9 @@ module.exports =   {
     },
     encodeDocument: function (_bitsMatrix, _versionCode, _encryptedData) {
         if (_versionCode === 1 || _versionCode == 2 || _versionCode == 3) {
-            let encodedDocumentsMatrix = web3_eth_abi.encodeParameter(
-                {
-                    "DocumentsMatrixStruct": {
-                        "bitsMatrix": 'uint256',
-                        "versionCode": 'uint16',
-                        "encryptedData": 'bytes'
-                    }
-                },
-                {
-                    "bitsMatrix": _bitsMatrix.toString(),
-                    "versionCode": _versionCode.toString(),
-                    "encryptedData": _encryptedData
-                }
+            let encodedDocumentsMatrix = abiCoder.encode(
+                [DOCUMENTS_MATRIX_TYPE],
+                [[ _bitsMatrix.toString(), _versionCode.toString(), _encryptedData ]]
             );
 
             const hex = Uint8Array.from(Buffer.from(encodedDocumentsMatrix.substr(2), 'hex'));
@@ -342,16 +328,15 @@ module.exports =   {
       instance.defaults.headers.common['X-WEBHOOK-TOKEN'] = webhookClientSecret;
 
       instance.post(webhookUrl, {
-        obj:obj
+        obj: toJsonSafe(obj)
       })
       .then((res) => {
         logger.debug('sendWebsocket success');
-        logger.debug(`statusCode: ${res.statusCode}`)
-        logger.debug(res)
+        logger.debug(`status: ${res.status}`)
       })
       .catch((error) => {
         logger.error('sendWebsocket error');
-        logger.error(error)
+        logger.error(error.message)
       });
     },
     sendWebhookMessageAsync: function (obj) {
@@ -361,7 +346,7 @@ module.exports =   {
       instance.defaults.headers.common['X-WEBHOOK-TOKEN'] = webhookClientSecret;
 
       return  instance.post(webhookUrl, {
-        obj: obj
+        obj: toJsonSafe(obj)
       });
 
     },
@@ -371,18 +356,17 @@ module.exports =   {
       logger.debug("TASign");
       logger.debug(message);
 
-      var messageBuffer = new Buffer(message);
-      logger.debug(messageBuffer);
-      var hash = EthUtil.hashPersonalMessage(messageBuffer);
+      // keccak256("\x19Ethereum Signed Message:\n" + len + message), as ethereumjs-util hashPersonalMessage did
+      var hash = ethers.hashMessage(String(message));
       logger.debug(hash);
-      var ecprivkey = Buffer.from(privateKey, 'hex');
-      logger.debug(ecprivkey);
-      var result = EthUtil.ecsign(hash, ecprivkey, 1);
-      logger.debug(result);
+      var signingKey = new ethers.SigningKey(normalizePrivateKey(privateKey));
+      var sig = signingKey.sign(hash);
+      // ethereumjs-util ecsign(hash, key, chainId=1) returned v = recovery + chainId*2 + 35 => 37 or 38 (0x25 / 0x26)
+      var v = sig.yParity + 37;
       var template = {};
 
-      template['SignatureHash'] = bufferToHex(hash);
-      template['Signature'] = { r: bufferToHex(result['r']), s: bufferToHex(result['s']), v: bufferToHex(result['v']) };
+      template['SignatureHash'] = hash;
+      template['Signature'] = { r: sig.r, s: sig.s, v: '0x' + v.toString(16) };
       logger.debug(template);
 
       return template;
@@ -390,18 +374,13 @@ module.exports =   {
     },
     GetEthPublicKey: function(privateKey) {
 
-      logger.debug("GetEthPublicKey");
-      logger.debug(privateKey);
-
       if (Buffer.isBuffer(privateKey)) {
           privateKey = "0x" + privateKey.toString('hex');
       }
 
-      const publicKey = EthCrypto.publicKeyByPrivateKey(
-          privateKey
-      );
-
-      return publicKey;
+      // eth-crypto returned the uncompressed public key without the 0x04 prefix (128 hex chars)
+      const uncompressed = ethers.SigningKey.computePublicKey(normalizePrivateKey(privateKey), false);
+      return uncompressed.slice(4);
 
     },
     taGetAttestationComponents: async function (attestation_hash) {
@@ -645,11 +624,11 @@ module.exports =   {
             obj.data = 'noSelect';
         } else {
             try {
-                result = await web3.eth.getBalance(account);
+                result = await provider.getBalance(account);
                 logger.debug('getBalance result');
                 logger.debug(result);
 
-                obj.data = result;
+                obj.data = result.toString();
             } catch(e) {
                 logger.error('taGetBalance error , account : ' + account);
                 obj.data = 'Failed';
@@ -664,7 +643,7 @@ module.exports =   {
           logger.debug('getTrustAnchorJurisdiction result');
           logger.debug(result);
 
-          var value = result['value'].toNumber();
+          var value = Number(result['value']);
           logger.debug(value);
           var obj = { user_id: user_id, message: "ta-get-jurisdiction", data: value };
           this.sendWebhookMessage(obj);
@@ -676,21 +655,18 @@ module.exports =   {
         let result = 'none';
 
         //get ta private key
-        let taPk  = _.first(_.filter((process.env.TRUST_ANCHOR_PK).split(","), function(v)  { if( web3.eth.accounts.privateKeyToAccount(v).address.toUpperCase() === account.toUpperCase()) { return  v; } }));
+        let taPk  = privateKeyForAddress(process.env.TRUST_ANCHOR_PK, account);
         //put your address private key
-        let signer = new ethers.Wallet(taPk, provider);
+        let signer = new ethers.Wallet(normalizePrivateKey(taPk), provider);
         let addr   = await signer.getAddress();
-        let nonceCount = await keyv.get(`nonceCount_${addr}`);
         //reconfig your contract connect with a new signer
         let TrustAnchorExtraData_UniqueWithAccount = TrustAnchorExtraData_Unique.connect(signer);
         try{
-            result = await TrustAnchorExtraData_UniqueWithAccount.setTrustAnchorKeyValuePair(key_name, key_value, { nonce: nonceCount } );
+            result = await sendWithNonce(keyv, provider, addr, nonce =>
+              TrustAnchorExtraData_UniqueWithAccount.setTrustAnchorKeyValuePair(key_name, key_value, { nonce }));
         }catch(e){
-            logger.error('setTrustAnchorKeyValuePair error , account : ' + taPk);
+            logger.error('setTrustAnchorKeyValuePair error , account : ' + account + ' : ' + (e.shortMessage || e.code));
         }
-        nonceCount++;
-        //set nonceCount
-        await keyv.set(`nonceCount_${addr}`, nonceCount);
 
         if (result == 'none') {
             var obj = { user_id: user_id, message: "ta-set-key-value-pair", data: 'fail' };
@@ -700,7 +676,7 @@ module.exports =   {
 
         logger.debug('setTrustAnchorKeyValuePair result');
         logger.debug(result);
-        var value = result['value'].toNumber();
+        var value = Number(result['value']);
         logger.debug(value);
         var obj = { user_id: user_id, message: "ta-set-key-value-pair", data: value };
         this.sendWebhookMessage(obj);
@@ -733,19 +709,22 @@ module.exports =   {
     },
     taSetAttestation: async function (attestation_type, user_id, user_address, jurisdiction, effective_time, expiry_time, public_data, documents_matrix_encrypted, availability_address_encrypted, is_managed, ta_address) {
           //get ta private key
-          let taPk  = _.first(_.filter((process.env.TRUST_ANCHOR_PK).split(","), function(v)  { if( web3.eth.accounts.privateKeyToAccount(v).address.toUpperCase() === ta_address.toUpperCase()) { return  v; } }));
+          let taPk  = privateKeyForAddress(process.env.TRUST_ANCHOR_PK, ta_address);
           //put your address private key
-          let signer = new ethers.Wallet(taPk, provider);
+          let signer = new ethers.Wallet(normalizePrivateKey(taPk), provider);
           let addr   = await signer.getAddress();
-          let nonceCount = await keyv.get(`nonceCount_${addr}`);
           //reconfig your contract connect with a new signer
           let TrustAnchorStorageWithAccount = TrustAnchorStorage.connect(signer);
-          result = await TrustAnchorStorageWithAccount.setAttestation(
+          result = await sendWithNonce(keyv, provider, addr, nonce => TrustAnchorStorageWithAccount.setAttestation(
             user_address, jurisdiction, effective_time, expiry_time, public_data, documents_matrix_encrypted, availability_address_encrypted, is_managed,
-            { nonce: nonceCount}
-          );
+            { nonce }
+          ));
           logger.debug('setAttestation result');
           logger.debug(result);
+
+          // TransactionResponse carries bigints; flatten to JSON-safe data because this
+          // object is stored as a Bull job result and posted to the webhook.
+          result = toJsonSafe(result);
 
           result['documents_matrix_encrypted'] = this.convertFromByte32(documents_matrix_encrypted);
           result['public_data'] = this.convertFromByte32(public_data);
@@ -753,13 +732,9 @@ module.exports =   {
           result['attestation_type'] = attestation_type;
           result['user_address'] = user_address;
           result['ta_address'] = ta_address;
-          result['value'] = result['value'].toNumber();
+          result['value'] = Number(result['value']);
           logger.debug(result);
           var obj = { user_id: user_id, message: "ta-set-attestation", data: result};
-          nonceCount++;
-          //set nonceCount
-          await keyv.set(`nonceCount_${addr}`, nonceCount);
-
           return obj;
     },
     trustAnchorGetAttestationArrayForUserAccount: async function (account) {
@@ -772,23 +747,29 @@ module.exports =   {
         this.sendWebhookMessage(obj);
 
     },
+    isStuck: function (tx) {
+      return isStuck(provider, tx);
+    },
     createEmpyTransaction: async function (ta_address, nonce, chainId) {
 
+      // Zero-value self transaction used to burn a stuck nonce
       let tx = {
         to: ta_address,
-        value: ethers.utils.parseEther("0.00"),
-        chainId: chainId,
+        value: 0n,
         nonce: nonce
       };
+      if (chainId !== undefined && chainId !== null && chainId !== '') {
+        tx.chainId = chainId;
+      }
 
       //get ta private key
-      let taPk  = _.first(_.filter(process.env.TRUST_ANCHOR_PK.split(","), function(v)  { if( web3.eth.accounts.privateKeyToAccount(v).address.toUpperCase() === ta_address.toUpperCase()) { return  v; } }));
-      //put your address private key
-      let signer = new ethers.Wallet(taPk, provider);
-      // Signing a transaction
-      let signedTX = await signer.signTransaction(tx);
-      // Sending ether
-      let result = await provider.sendTransaction(tx);
+      let taPk  = privateKeyForAddress(process.env.TRUST_ANCHOR_PK, ta_address);
+      if (!taPk) {
+        throw new Error('No TRUST_ANCHOR_PK matches address ' + ta_address);
+      }
+      let signer = new ethers.Wallet(normalizePrivateKey(taPk), provider);
+      // Sign and broadcast (ethers v5 code passed the unsigned tx to provider.sendTransaction, which could not work)
+      let result = toJsonSafe(await signer.sendTransaction(tx));
 
       logger.debug('createEmpyTransaction result');
       logger.debug(result);

@@ -1,4 +1,6 @@
-FROM node:22-alpine
+# Pinned at or above 22.23.4: Oct 2026 Node security release (Brotli RCE CVE-2026-111497,
+# TLS hostname bypass CVE-2026-106069). Bump the patch as new releases ship.
+FROM node:22.23.4-alpine
 
 LABEL maintainer="Veriscope"
 
@@ -13,7 +15,7 @@ COPY ./veriscope_ta_node/package*.json ./
 # Install dependencies
 RUN npm install --production
 
-# Copy application code (includes .env for runtime configuration)
+# Copy application code. The .env file stays out of the image; compose mounts it.
 COPY --chown=node:node ./veriscope_ta_node/ ./
 
 # Create logs directory with correct permissions

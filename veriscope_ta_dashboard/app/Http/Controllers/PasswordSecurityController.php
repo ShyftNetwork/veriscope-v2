@@ -38,9 +38,12 @@ class PasswordSecurityController extends Controller
         // Initialise the 2FA class
         $google2fa = app('pragmarx.google2fa');
 
-        // Add the secret key to the registration data
-        PasswordSecurity::create([
-            'user_id' => $user->id,
+        // One record per user, and never replace the secret of an active 2FA setup
+        if($user->passwordSecurity && $user->passwordSecurity->google2fa_enable) {
+            return redirect('/2fa')->with('error',"2FA is already enabled.");
+        }
+
+        PasswordSecurity::updateOrCreate(['user_id' => $user->id], [
             'google2fa_enable' => 0,
             'google2fa_secret' => $google2fa->generateSecretKey(),
         ]);
@@ -63,15 +66,17 @@ class PasswordSecurityController extends Controller
     }
 
     public function disable2fa(Request $request){
-        if (!(Hash::check($request->get('current-password'), Auth::user()->password))) {
+        if (!(Hash::check((string) $request->input('current-password'), Auth::user()->password))) {
             // The passwords matches
             return redirect()->back()->with("error","Your  password does not matches with your account password. Please try again.");
         }
 
-        $validatedData = $request->validate([
-            'current-password' => 'required',
-        ]);
         $user = Auth::user();
+
+        if (!$user->passwordSecurity || !app('pragmarx.google2fa')->verifyKey($user->passwordSecurity->google2fa_secret, (string) $request->input('verify-code'))) {
+            return redirect()->back()->with("error","Invalid Verification Code, Please try again.");
+        }
+
         $user->passwordSecurity->google2fa_enable = 0;
         $user->passwordSecurity->save();
         return redirect('/2fa')->with('success',"2FA is now Disabled.");

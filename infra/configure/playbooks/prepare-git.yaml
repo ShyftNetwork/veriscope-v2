@@ -16,12 +16,13 @@
     - name: Set repo org, name, root
       ansible.builtin.set_fact:
         repo_org: ShyftNetwork
-        repo_name: "{{ 'veriscope-internal' if use_internal_repo is defined and use_internal_repo is true else 'veriscope' }}"
+        repo_name: "{{ 'veriscope-internal' if use_internal_repo is defined and use_internal_repo is true else 'veriscope-v2' }}"
         src_root: /src
 
+    # Servers installed from the older ShyftNetwork/veriscope keep their git folder here
     - name: Set src dir name
       ansible.builtin.set_fact:
-        src_dir_name: "{{ repo_name }}.git"
+        src_dir_name: "{{ 'veriscope' if repo_name == 'veriscope-v2' else repo_name }}.git"
 
     - name: Set src dir path
       ansible.builtin.set_fact:
@@ -39,6 +40,7 @@
     - name: Set repo url
       ansible.builtin.set_fact:
         repo_url: https://{{ github_username }}:{{ github_token }}@github.com/{{ repo_org }}/{{ repo_name }}.git
+      no_log: true # contains the GitHub token
       when: use_internal_repo is defined and use_internal_repo is true
 
     - name: Set repo url
@@ -48,13 +50,27 @@
 
     - name: Print repo details
       ansible.builtin.debug:
-        msg: "{{ repo_url }}"
+        msg: "{{ repo_url | regex_replace('//[^/]*@', '//') }}"
 
     - name: Ensure python requirements are installed - prepare git
       ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml
       vars: 
         pip_packages: 
           - requests
+
+    # Installing again would delete the keys that existing data is encrypted with
+    - name: Look for an existing install
+      ansible.builtin.stat:
+        path: "{{ install_root }}/veriscope_ta_dashboard/storage/app/eloquent_encryption"
+      register: existing_install
+      when: operation == 'install'
+
+    - name: Stop if there is an existing install
+      ansible.builtin.fail:
+        msg: >-
+          Veriscope is already installed in {{ install_root }}. Installing again deletes its keys.
+          To upgrade it, run upgrade-veriscope.yaml. To delete it and start over, add -e allow_reinstall=true
+      when: operation == 'install' and existing_install.stat.exists and not (allow_reinstall | default(false) | bool)
 
     - name: Delete any pre-existing dirs
       ansible.builtin.file:
@@ -94,10 +110,12 @@
         GIT_TERMINAL_PROMPT: "0"
       when: operation in ['install', 'update']
       register: github_clone_result
-    
-    - name: Print gihub clone result
+      # The address may contain a token
+      no_log: "{{ repo_url is search('//[^/]*@') }}"
+
+    - name: Print github clone result
       ansible.builtin.debug:
-        var: github_clone_result
+        msg: "Changed: {{ github_clone_result.changed }}, now at {{ github_clone_result.after | default('unknown') }}"
 
     - name: Change ownership of install root
       ansible.builtin.file:
@@ -106,7 +124,8 @@
         recurse: true
         owner: veris
         group: veris
-      when: operation == 'install'
+      # git runs as root, so updated files belong to root and npm cannot write them
+      when: operation in ['install', 'update']
 
     # Obtain the stats of {{ install_root }} dir, and check that it still belongs
     # to 'veris' user. Fail otherwise.

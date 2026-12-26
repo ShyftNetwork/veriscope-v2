@@ -34,19 +34,22 @@
     chdir: "{{ controller_working_dir }}/infra/configure/scripts"
   loop: "{{ private_keys | zip(addresses, preferred_names) | list }}"
   register: validate_output
+  no_log: true
   ignore_errors: True
   delegate_to: localhost
   failed_when: >
     validate_output is failed and
     validate_output.msg is not search('All items completed')
   loop_control:
-    label: "preferred_name: {{ item[2] }} - {{ item[0] }} - {{ item[1] }}"
+    label: "preferred_name: {{ item[2] }} - {{ item[1] }}"
 
 - name: Print validation output
   debug:
-    var: validate_output
+    msg: "{{ validate_output.results | map(attribute='rc') | list }}"
   when: debug is defined and debug | bool is true
 
+# Loop over the return codes only: the full results contain the private keys, and
+# Ansible prints the loop item of a failed task.
 - name: Print error message if validation failed
   ansible.builtin.fail:
     msg: "{{
@@ -54,11 +57,11 @@
         1: 'Private key must be a 64-character hexadecimal string',
         2: 'Private key is not within the valid range',
         3: 'The provided Ethereum address does not match the address generated from the private key'
-      }[item.rc] }}"
-  when: item.failed
-  loop: "{{ validate_output.results }}"
+      }[item.0] | default('The key check could not run. Return code: ' ~ item.0) }}"
+  when: item.0 != 0
+  loop: "{{ validate_output.results | map(attribute='rc') | zip(preferred_names, addresses) | list }}"
   loop_control:
-    label: "preferred name: {{ item.item[2] }} - private_key: {{ item.item[0] }} - address: {{ item.item[1] }}"
+    label: "preferred name: {{ item.1 }} - address: {{ item.2 }}"
 
 # - name: Print success message if validation passed
 #   ansible.builtin.debug:

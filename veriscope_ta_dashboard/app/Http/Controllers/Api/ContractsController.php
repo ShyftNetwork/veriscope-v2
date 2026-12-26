@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use Illuminate\Http\Request;
+use App\Support\TaNodeClient;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Log;
 use App\User;
@@ -15,7 +16,6 @@ use App\TrustAnchorAssociationCrypto;
 use App\CryptoWalletAddress;
 use App\TrustAnchorExtraData;
 use App\DiscoveryLayerKey;
-use GuzzleHttp\Client;
 use App\Http\Controllers\BlockchainAnalytics\BlockchainAnalyticsController;
 
 class ContractsController extends Controller
@@ -29,7 +29,6 @@ class ContractsController extends Controller
     {
         // $this->middleware('auth');
 
-        $this->helper_url = env('HTTP_API_URL');
     }
 
     public function create_ta_account(Request $request, $id)
@@ -40,14 +39,11 @@ class ContractsController extends Controller
 
         $user = User::findOrFail($id);
 
-        Log::debug(print_r($input, true));
 
-        $url = $this->helper_url.'/create-new-user-account?user_id='.$id;
         $status = 'Failed';
 
         try{
-          $client = new Client();
-          $res = $client->request('GET', $url);
+          $res = (new TaNodeClient)->get('/create-new-user-account', ['user_id' => $id]);
           if ($res->getStatusCode() == 200) {
               $response = json_decode($res->getBody());
               Log::debug('ContractsController create_ta_account');
@@ -70,14 +66,9 @@ class ContractsController extends Controller
 
         $input = $request->all();
 
-        Log::debug(print_r($input, true));
 
         $user = User::find($id);
-        try{
-            $ta = TrustAnchor::where('account_address', $input['account'])->first();
-        }catch(\Throwable $e){
-            dd($e);
-            }
+        $ta = TrustAnchor::where('user_id', $id)->where('account_address', $input['account'])->firstOrFail();
 
         if ($input['legal_person_name']) {
             $ta->legal_person_name = $input['legal_person_name'];
@@ -182,12 +173,9 @@ class ContractsController extends Controller
 
         $account = $input['account'];
         $status = 'Failed';
-        Log::debug(print_r($input, true));
-        $url = $this->helper_url.'/ta-is-verified?user_id='.$id.'&account='.$account;
 
         try{
-          $client = new Client();
-          $res = $client->request('GET', $url);
+          $res = (new TaNodeClient)->get('/ta-is-verified', ['user_id' => $id, 'account' => $account]);
 
           if ($res->getStatusCode() == 200) {
             $status = 'Success';
@@ -222,12 +210,9 @@ class ContractsController extends Controller
 
         $account = $input['account'];
 
-        Log::debug(print_r($input, true));
-        $url = $this->helper_url.'/ta-get-balance?user_id='.$id.'&account='.$account;
 
         try{
-          $client = new Client();
-          $res = $client->request('GET', $url);
+          $res = (new TaNodeClient)->get('/ta-get-balance', ['user_id' => $id, 'account' => $account]);
           if ($res->getStatusCode() == 200) {
               $status = 'Success';
               $response = json_decode($res->getBody());
@@ -295,7 +280,7 @@ class ContractsController extends Controller
         $role = 'beneficiaryVASP';
         $mockData = "'beneficiary':{'beneficiaryPersons':[{'naturalPerson':{'name':{'nameIdentifier':[{'primaryIdentifier':'Felix','secondaryIdentifier':'Bailey','nameIdentifierType':'LEGL'}]},'geographicAddress':[{'addressType':'HOME','streetName':'Potential Street','townLocationName':'Brooklyn','districtName':'Brooklyn','buildingNumber':'123','buildingName':'Cheese Hut','postcode':'91361','townName':'Thousand Oaks','countrySubDivision':'California','country':'US'}],'customerIdentification':'0xA3a8C1C840A8C2049472065b2664E01E0e8A8b67','dateAndPlaceOfBirth':{'dateOfBirth':'1984-01-14','placeOfBirth':'Estonia'},'countryOfResidence':'CA'}}],'accountNumber':['0xb532cCA105f966a76C3826451818b55fB2190933']},";
 
-        $trust_anchors = TrustAnchor::where('account_address', $inputTA)->first()->toArray();
+        $trust_anchors = TrustAnchor::where('user_id', $id)->where('account_address', $inputTA)->firstOrFail()->toArray();
 
         foreach($trust_anchors as $index => $value){
 
@@ -455,15 +440,16 @@ class ContractsController extends Controller
       $input = $request->all();
       $user = User::find($id);
       $status = 'Failed';
+      TrustAnchor::where('user_id', $id)->where('account_address', $input['account'] ?? null)->firstOrFail();
 
       try{
         $account = $input['account'];
         $ta_key_name = $input['ta_key_name'];
         $ta_key_value = $input['ta_key_value'];
 
-        $url = $this->helper_url.'/ta-set-key-value-pair?user_id='.$id.'&account='.$account.'&ta_key_name='.$ta_key_name.'&ta_key_value='.$ta_key_value;
-        $client = new Client();
-        $res = $client->request('GET', $url);
+        $res = (new TaNodeClient)->get('/ta-set-key-value-pair', [
+            'user_id' => $id, 'account' => $account, 'ta_key_name' => $ta_key_name, 'ta_key_value' => $ta_key_value,
+        ]);
         if ($res->getStatusCode() == 200) {
             $status = 'Success';
             $response = json_decode($res->getBody());
@@ -514,6 +500,9 @@ class ContractsController extends Controller
         $user = User::findOrFail($id);
 
         $input = $request->all();
+
+        TrustAnchorUser::whereIn('trust_anchor_id', TrustAnchor::where('user_id', $id)->select('id'))
+            ->findOrFail($input['trust_anchor_user_id'] ?? null);
 
         $crypto_address = new TrustAnchorUserCryptoAddress($input);
 

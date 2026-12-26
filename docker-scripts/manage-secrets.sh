@@ -37,7 +37,9 @@ regenerate_webhook_secret() {
 # Regenerate Laravel app key
 regenerate_app_key() {
     echo_info "Generating new Laravel APP_KEY..."
-    docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate
+    docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
+    # The websocket server and Horizon read the key only when they start
+    docker compose -f "$COMPOSE_FILE" restart app
     echo_info "APP_KEY regenerated successfully"
 }
 

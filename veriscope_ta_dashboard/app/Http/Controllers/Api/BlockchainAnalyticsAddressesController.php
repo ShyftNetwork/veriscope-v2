@@ -145,6 +145,9 @@ class BlockchainAnalyticsAddressesController extends Controller
       }
       
 
+      // The report table renders HTML, and these values come from the chain and from providers
+      $input = array_map(fn ($row) => ['field' => $row['field'], 'data' => e(is_scalar($row['data']) || $row['data'] === null ? $row['data'] : json_encode($row['data']))], $input);
+
       if($attestation) {
         array_push($input,['field' => 'Attestation', 'data'  => '<a style="min-width:auto" href="/backoffice/blockexplorer/attestation/'.$attestation->id.'/view" class="btn btn--alt btn--sm">view</a> ']);
         

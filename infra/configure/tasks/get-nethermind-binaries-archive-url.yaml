@@ -1,11 +1,9 @@
 ---
 - name: Gather host facts
   setup:
-    filter: ansible_os_family, ansible_userspace_architecture
-
-- name: Print host facts
-  debug:
-    var: ansible_facts
+    filter:
+      - ansible_os_family
+      - ansible_architecture
 
 - name: Determine target OS type for asset name
   set_fact:
@@ -20,12 +18,7 @@
 
 - name: Determine target architecture for asset name
   set_fact:
-    target_arch: >-
-      {%- if ansible_userspace_architecture == 'x86_64' and target_os == 'linux' -%}
-        x64
-      {%- else -%}
-        {{ ansible_userspace_architecture | regex_search('^(x64|amd64)') | default('arm64') }}
-      {%- endif -%}
+    target_arch: "{{ 'x64' if ansible_architecture == 'x86_64' else 'arm64' }}"
 
 - name: Print target OS and architecture
   debug:
@@ -43,13 +36,14 @@
   set_fact:
     nethermind_download_url: ""
         
+# Each .zip also has a .zip.asc signature
 - name: Loop through assets to find the correct URL
   loop: "{{ github_response.json.assets }}"
   loop_control:
     loop_var: asset
   set_fact:
     nethermind_download_url: >-
-      {{ nethermind_download_url + asset.browser_download_url if target_os in asset.name and target_arch in asset.name else nethermind_download_url }}
+      {{ asset.browser_download_url if target_os in asset.name and target_arch in asset.name and asset.name.endswith('.zip') else nethermind_download_url }}
 
 # Sometimes, the nethermind download URL is not found for the target OS and architecture due to NethermindEth/Nethermind GitHub release naming convention
 # In such cases, we search for the URL for the same OS family (e.g. linux) and architecture (e.g. amd64) and use that instead
@@ -60,4 +54,4 @@
     loop_var: asset
   set_fact:
     nethermind_download_url: >-
-      {{ asset.browser_download_url if 'amd64' in asset.name and target_os in asset.name else nethermind_download_url }}
+      {{ asset.browser_download_url if 'amd64' in asset.name and target_os in asset.name and asset.name.endswith('.zip') else nethermind_download_url }}

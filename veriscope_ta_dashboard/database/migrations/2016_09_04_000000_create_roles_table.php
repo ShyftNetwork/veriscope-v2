@@ -58,7 +58,7 @@ class CreateRolesTable extends Migration
         ];
 
         foreach($roles as $role) {
-            factory(Role::class)->create([
+            Role::forceCreate([
                 'name'  => $role['name'],
                 'slug'  => $role['slug'],
                 'group' => $role['group'],

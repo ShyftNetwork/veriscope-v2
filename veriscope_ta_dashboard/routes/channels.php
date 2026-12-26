@@ -11,7 +11,6 @@
 |
 */
 
-use App\{User};
 
 Broadcast::channel('App.User.{id}', function ($user, $id) {
 	// Log::debug('CHANNELS');
@@ -25,10 +24,10 @@ Broadcast::channel('contracts', function ($user) {
 	// Log::debug('CHANNELS');
 	// Log::debug('contracts');
 	// Log::debug(print_r($user, true));
-    return $user;
+    return ['id' => $user->id, 'name' => $user->full_name];
 });
 
 Broadcast::channel('user.{userId}', function ($user, $userId) {
-    return $user->id === User::find($userId)->id;
+    return (int) $user->id === (int) $userId;
 });
 

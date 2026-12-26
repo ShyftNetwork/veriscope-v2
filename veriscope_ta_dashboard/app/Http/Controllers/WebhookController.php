@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\StoredPrivateKeys;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use App\Events\ContractsInstantiate;
@@ -26,7 +27,6 @@ use App\TrustAnchorExtraDataUniqueValidation;
 use App\LatestBlockEvents;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\Auth;
-use RichardStyles\EloquentEncryption\EloquentEncryption;
 
 class WebhookController extends Controller
 {
@@ -55,7 +55,6 @@ class WebhookController extends Controller
         Log::debug('WebhookController webhook_post_ta_data');
 
         $input = $request->all();
-        Log::debug(print_r($input, true));
     }
 
     /**
@@ -68,14 +67,9 @@ class WebhookController extends Controller
         Log::debug('WebhookController webhook_request');
 
         $input = $request->all();
-        Log::debug(print_r($input, true));
         $data = $input['obj'];
 
-        Log::debug($data);
-        Log::debug('message');
-        Log::debug($data['message']);
 
-        Log::debug($data);
 
         if ($data['message'] === 'ta-ping') {
             //broadcast(new ContractsInstantiate($data));
@@ -182,23 +176,29 @@ class WebhookController extends Controller
                 return;
             }
 
+            // Keys stay on the TA node; drop them if an older node still sends them
+            foreach ($data['data'] as $index => $value) {
+                unset($data['data'][$index]['account']['private_key']);
+            }
+
             $userID = $data['user_id'];
             $newAccountList = array_column((array_column($data['data'], 'account')), 'address');
-            $deleteResult = TrustAnchor::whereNotIn('account_address', $newAccountList)->delete();
+            // Deleting an account also deletes its users and wallets, and the only copy of their
+            // keys. Accounts that still have any of those stay.
+            TrustAnchor::whereNotIn('account_address', $newAccountList)
+                ->whereDoesntHave('trustAnchorUser')
+                ->whereNotIn('id', StoredPrivateKeys::rows('trust_anchors')->select('id'))
+                ->whereNotIn('id', StoredPrivateKeys::rows('crypto_wallet_addresses')->whereNotNull('trust_anchor_id')->select('trust_anchor_id'))
+                ->delete();
 
             foreach ($data['data'] as $index => $value) {
                 $accountAddress = $value['account']['address'];
-                $eloquent_encryption = new EloquentEncryption();
-                $encrypted = $eloquent_encryption->encrypt($value['account']['private_key']);
-                $privateKeyEncrypt = bin2hex($encrypted);
-
                 $ta = TrustAnchor::updateOrCreate([
                     'account_address' => $accountAddress
                 ], [
                     'user_id' => $userID,
                     'ta_prefname' => $value['account']['prefname'],
                     'account_address' => $accountAddress,
-                    'private_key_encrypt' => $privateKeyEncrypt,
                     'signature_hash' => $value['account']['signature_hash']['SignatureHash'],
                     'signature' => json_encode($value['account']['signature_hash']['Signature']),
                     'public_key' => $value['account']['public_key'],
@@ -327,7 +327,6 @@ class WebhookController extends Controller
 
 
         if ($data['message'] === 'smart-contract-transaction') {
-            Log::debug(print_r($data, true));
 
             $result = $data['data'];
 
@@ -337,7 +336,6 @@ class WebhookController extends Controller
 
         if ($data['message'] === 'get-smart-contract-transaction') {
             Log::debug('get-smart-contract-transaction');
-            Log::debug(print_r($data, true));
             $result = $data['data'];
             $transaction = SmartContractTransaction::where('transaction_hash', $result['hash'])->first();
             if ($transaction) {
@@ -357,7 +355,6 @@ class WebhookController extends Controller
         }
         if ($data['message'] === 'get-latest-block-event') {
             Log::debug('get-latest-block-event');
-            Log::debug(print_r($data, true));
 
             $latestBlockEvent = LatestBlockEvents::where('type', $data['data']['type'])->first();
 

@@ -23,14 +23,14 @@ class WebhookToConstantsTable extends Migration
       });
 
 
-      factory(Constant::class)->create([
+      Constant::forceCreate([
           'name'        => 'webhook_url',
           'description' => 'Webhook URL',
           'type'        => 'text',
           'value'       => '',
       ]);
 
-      factory(Constant::class)->create([
+      Constant::forceCreate([
           'name'        => 'webhook_secret',
           'description' => 'Webhook Secret',
           'type'        => 'text',

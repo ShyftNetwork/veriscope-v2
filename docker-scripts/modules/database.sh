@@ -205,9 +205,187 @@ LOG_LEVEL=error" "$laravel_env"
     echo_info "PostgreSQL Docker Compose environment variables configured in .env:"
     echo_info "  POSTGRES_DB=$pgdb"
     echo_info "  POSTGRES_USER=$pguser"
-    echo_info "  POSTGRES_PASSWORD=$pgpass"
+    echo_info "  POSTGRES_PASSWORD=(saved in .env)"
     echo_warn "These environment variables are used by Docker Compose services"
     echo_warn "Store these credentials securely!"
+}
+
+# ============================================================================
+# REDIS CREDENTIALS
+# ============================================================================
+# Redis 8 runs with --requirepass. The password lives in the root .env
+# (REDIS_PASSWORD, read by docker-compose), the Laravel .env (REDIS_PASSWORD)
+# and the TA node .env (inside REDIS_URI). Idempotent: reuses an existing one.
+generate_redis_credentials() {
+    local env_file=".env"
+    local laravel_env="veriscope_ta_dashboard/.env"
+    local node_env="veriscope_ta_node/.env"
+    local redis_pw=""
+
+    if [ -f "$env_file" ] && grep -q "^REDIS_PASSWORD=" "$env_file"; then
+        redis_pw=$(grep "^REDIS_PASSWORD=" "$env_file" | cut -d'=' -f2- | tr -d '"' | tr -d "'")
+    fi
+    if [ -z "$redis_pw" ] && [ -f "$laravel_env" ]; then
+        redis_pw=$(grep "^REDIS_PASSWORD=" "$laravel_env" | cut -d'=' -f2- | tr -d '"' | tr -d "'")
+        [ "$redis_pw" = "null" ] && redis_pw=""
+    fi
+    redis_pw="${redis_pw:-${REDIS_PASSWORD:-}}"
+    if [ -z "$redis_pw" ]; then
+        echo_info "Generating Redis password..."
+        redis_pw=$(generate_secret 32) || return 1
+    else
+        echo_info "Using existing Redis password"
+    fi
+
+    # Root .env (docker-compose)
+    if [ -f "$env_file" ]; then
+        if grep -q "^REDIS_PASSWORD=" "$env_file"; then
+            portable_sed "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$redis_pw|" "$env_file"
+        else
+            cat >> "$env_file" <<EOF
+
+# Redis authentication (redis-server --requirepass)
+REDIS_PASSWORD=$redis_pw
+EOF
+        fi
+    fi
+
+    # Laravel .env
+    if [ -f "$laravel_env" ]; then
+        if grep -q "^REDIS_PASSWORD=" "$laravel_env"; then
+            portable_sed "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$redis_pw|" "$laravel_env"
+        else
+            portable_sed "/^REDIS_HOST=/a\\
+REDIS_PASSWORD=$redis_pw" "$laravel_env"
+        fi
+    fi
+
+    # TA node .env: REDIS_URI=redis://:<pw>@redis:6379
+    if [ -f "$node_env" ]; then
+        if grep -q "^REDIS_URI=" "$node_env"; then
+            portable_sed "s|^REDIS_URI=redis://\([^@]*@\)\{0,1\}|REDIS_URI=redis://:$redis_pw@|" "$node_env"
+            portable_sed "s|@127\.0\.0\.1:|@redis:|; s|@localhost:|@redis:|" "$node_env"
+        else
+            echo "REDIS_URI=redis://:$redis_pw@redis:6379" >> "$node_env"
+        fi
+    fi
+
+    echo_info "✓ REDIS_PASSWORD configured in .env, Laravel .env and TA node .env"
+    return 0
+}
+
+# ============================================================================
+# POSTGRESQL MAJOR VERSION MIGRATION (12 -> 17)
+# ============================================================================
+# docker-compose.yml now runs postgres:17 on a new volume (postgres17_data).
+# This dumps the old PostgreSQL 12 cluster from the legacy postgres_data volume
+# with the matching 12.x image, restores it into the running 17 container, and
+# leaves the old volume untouched for rollback. Idempotent: refuses to overwrite
+# a non-empty 17 database unless FORCE_PG_MIGRATE=yes.
+count_postgres_tables() {
+    docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "${POSTGRES_USER:-trustanchor}" -d "${POSTGRES_DB:-trustanchor}" \
+        -tAc "select count(*) from pg_tables where schemaname='public'" 2>/dev/null | tr -d '[:space:]'
+}
+
+# Wait for TCP: while a new volume is being set up, PostgreSQL answers on its
+# local socket and then restarts.
+wait_for_postgres_tcp() {
+    local i=0
+    until docker compose -f "$COMPOSE_FILE" exec -T postgres pg_isready -q -h 127.0.0.1 -U "${POSTGRES_USER:-trustanchor}" 2>/dev/null; do
+        i=$((i+1)); if [ $i -gt 60 ]; then echo_error "PostgreSQL did not become ready"; return 1; fi
+        sleep 1
+    done
+}
+
+migrate_postgres_to_17() {
+    local project_name old_volume new_volume dump_file ts
+    project_name=$(get_project_name) || return 1
+    old_volume="${project_name}_postgres_data"
+    new_volume="${project_name}_postgres17_data"
+    ts=$(date +%Y%m%d-%H%M%S)
+    mkdir -p backups
+    dump_file="backups/postgres12-migration-${ts}.sql"
+
+    load_env_file ".env" 2>/dev/null || true
+    local pguser="${POSTGRES_USER:-trustanchor}"
+    local pgdb="${POSTGRES_DB:-trustanchor}"
+    local pgpass="${POSTGRES_PASSWORD:-}"
+    if [ -z "$pgpass" ]; then
+        echo_error "POSTGRES_PASSWORD not set in .env"
+        return 1
+    fi
+
+    if ! docker volume inspect "$old_volume" >/dev/null 2>&1; then
+        echo_info "No legacy volume ${old_volume} found; nothing to migrate"
+        return 0
+    fi
+
+    local old_ver
+    old_ver=$(docker run --rm -v "${old_volume}:/data:ro" alpine:3.20 cat /data/PG_VERSION 2>/dev/null | tr -d '[:space:]')
+    if [ -z "$old_ver" ]; then
+        echo_info "Legacy volume ${old_volume} has no PostgreSQL cluster; nothing to migrate"
+        return 0
+    fi
+    if [ "$old_ver" -ge 17 ] 2>/dev/null; then
+        echo_info "Legacy volume already holds PostgreSQL ${old_ver}; nothing to migrate"
+        return 0
+    fi
+    echo_info "Found PostgreSQL ${old_ver} cluster in ${old_volume}; migrating to 17 (${new_volume})"
+
+    # 1. Move the service to PostgreSQL 17 first. That stops the old server, which
+    # must not share its data folder with the temporary one started below.
+    echo_info "Starting PostgreSQL 17..."
+    docker compose -f "$COMPOSE_FILE" up -d postgres || return 1
+    wait_for_postgres_tcp || return 1
+
+    local table_count
+    table_count=$(count_postgres_tables)
+    if [ "${table_count:-0}" -gt 0 ] && [ "${FORCE_PG_MIGRATE:-no}" != "yes" ]; then
+        echo_error "PostgreSQL 17 database already has ${table_count} tables; refusing to overwrite."
+        echo_error "Re-run with FORCE_PG_MIGRATE=yes to drop and reload it from ${old_volume}"
+        return 1
+    fi
+
+    # 2. Dump from the old cluster using a matching major-version image
+    echo_info "Starting temporary PostgreSQL ${old_ver} container for the dump..."
+    docker rm -f veriscope-pg-migrate-src >/dev/null 2>&1 || true
+    if ! docker run -d --name veriscope-pg-migrate-src \
+            -e POSTGRES_PASSWORD="$pgpass" -e POSTGRES_USER="$pguser" -e POSTGRES_DB="$pgdb" \
+            -v "${old_volume}:/var/lib/postgresql/data" "postgres:${old_ver}-alpine" >/dev/null; then
+        echo_error "Could not start postgres:${old_ver}-alpine on ${old_volume}"
+        return 1
+    fi
+    local i=0
+    until docker exec veriscope-pg-migrate-src pg_isready -U "$pguser" >/dev/null 2>&1; do
+        i=$((i+1)); if [ $i -gt 30 ]; then echo_error "Old PostgreSQL did not become ready"; docker rm -f veriscope-pg-migrate-src >/dev/null; return 1; fi
+        sleep 2
+    done
+    echo_info "Dumping ${pgdb} to ${dump_file}..."
+    if ! docker exec veriscope-pg-migrate-src pg_dump -U "$pguser" --no-owner --no-privileges "$pgdb" > "$dump_file"; then
+        echo_error "pg_dump failed"; docker rm -f veriscope-pg-migrate-src >/dev/null; return 1
+    fi
+    docker rm -f veriscope-pg-migrate-src >/dev/null
+    if [ ! -s "$dump_file" ]; then echo_error "Dump is empty"; return 1; fi
+    echo_info "✓ Dump complete ($(du -h "$dump_file" | cut -f1))"
+
+    # 3. Restore into the PostgreSQL 17 service
+    if [ "${table_count:-0}" -gt 0 ]; then
+        echo_warn "Dropping existing schema in PostgreSQL 17 (FORCE_PG_MIGRATE=yes)"
+        docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "$pguser" -d "$pgdb" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null || return 1
+    fi
+    echo_info "Restoring into PostgreSQL 17..."
+    if ! docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "$pguser" -d "$pgdb" -v ON_ERROR_STOP=1 --single-transaction -q < "$dump_file"; then
+        echo_error "Restore failed; the dump is kept at ${dump_file} and the old volume ${old_volume} is untouched"
+        return 1
+    fi
+    local new_count
+    new_count=$(docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "$pguser" -d "$pgdb" -tAc "select count(*) from pg_tables where schemaname='public'" | tr -d '[:space:]')
+    echo_info "✓ Restored ${new_count} tables into PostgreSQL 17"
+    echo_info "Old PostgreSQL ${old_ver} data remains in volume ${old_volume} for rollback."
+    echo_info "Once the application is verified, remove it with: docker volume rm ${old_volume}"
+    echo_info "Now restart the stack: docker compose -f $COMPOSE_FILE up -d"
+    log_operation "POSTGRES_MIGRATE" "SUCCESS" "${old_ver} -> 17, dump ${dump_file}"
+    return 0
 }
 
 # ============================================================================
@@ -235,6 +413,13 @@ run_migrations() {
         return 1
     fi
     echo_info "Migrations completed"
+}
+
+# Erase copies of the node's own key that old versions kept in the database, published test
+# keys and empty values. Any other key stays and is listed as KEEP.
+remove_spare_keys() {
+    echo_info "Removing spare copies of the node's key from the database..."
+    docker compose -f "$COMPOSE_FILE" exec -T app php artisan keys:purge --force
 }
 
 # Seed database

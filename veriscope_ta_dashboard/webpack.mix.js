@@ -7,23 +7,6 @@ const rootPath = process.cwd();
 let glob = require("glob-all");
 let PurgecssPlugin = require("purgecss-webpack-plugin");
 
-// Used to remove bluebird promise warnings emitted from KSS
-const promise = require('bluebird');
-promise.config({
-	warnings: false,
-});
-
-// KSS settings
-const KssWebpackPlugin = require('kss-webpack-plugin');
-const KssConfig = {
-	source: ['./resources/sass'],
-	destination: `public/styleguide`,
-	homepage: '../../../readme.md',
-	title: 'Shyft Styleguide',
-	css:['/css/app.css'],
-	//js: ['/js/manifest.js','/js/vendor.js','/js/app.js']
-};
-
 const config = {
 	paths: {
 		assets: path.join(rootPath, 'sass'),
@@ -43,7 +26,7 @@ const config = {
 // https://github.com/FullHuman/purgecss#extractor
 class TailwindExtractor {
   static extract(content) {
-    return content.match(/[A-z0-9-:\/]+/g) || [];
+    return content.match(/[A-Za-z0-9_:\/-]+/g) || [];
   }
 }
 // Only run PurgeCSS during production builds for faster development builds
@@ -68,7 +51,6 @@ let webpackConfig = {
 				],
 			},
 		}),
-		new KssWebpackPlugin(KssConfig),
 	],
 };
 
@@ -83,7 +65,18 @@ if (mix.inProduction()) {
       // Specify the locations of any files you want to scan for class names.
       paths: glob.sync([
 				path.join(__dirname, "resources/views/**/*.php"),
+				// Some controllers return HTML, such as the buttons in tables
+				path.join(__dirname, "app/**/*.php"),
 				path.join(__dirname, "resources/js/**/*.vue"),
+				path.join(__dirname, "resources/js/**/*.js"),
+				// These libraries add their own class names when the page runs. Without
+				// them here, their styles are removed and, for example, tables run off the page.
+				path.join(__dirname, "node_modules/vue-good-table/dist/*.js"),
+				path.join(__dirname, "node_modules/vue-tel-input/dist/*.js"),
+				path.join(__dirname, "node_modules/vue-select/dist/*.js"),
+				path.join(__dirname, "node_modules/vuejs-datepicker/dist/*.js"),
+				path.join(__dirname, "node_modules/v-tooltip/dist/*.js"),
+				path.join(__dirname, "node_modules/dropzone/dist/*.js"),
       ]),
       extractors: [
         {

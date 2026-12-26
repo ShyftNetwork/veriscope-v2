@@ -42,7 +42,6 @@ class ContractsInstantiate implements ShouldBroadcast
     public function broadcastOn()
     {
         Log::debug('ContractsInstantiate broadcastOn');
-        Log::debug($this->data);
         return new PrivateChannel('user.'.$this->data['user_id']);
     }
 }

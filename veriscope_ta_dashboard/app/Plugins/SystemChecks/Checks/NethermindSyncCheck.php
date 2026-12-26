@@ -3,6 +3,7 @@
 namespace App\Plugins\SystemChecks\Checks;
 
 use App\Plugins\SystemChecks\Check;
+use App\Support\LatestBlock;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\File;
 
@@ -62,6 +63,11 @@ class NethermindSyncCheck implements Check
 
             if ($peerCount === 0) {
                 $result['message'] = 'Nethermind has no peers connected. Cannot verify sync status.';
+                return $result;
+            }
+
+            if ($problem = LatestBlock::problem($client)) {
+                $result['message'] = $problem;
                 return $result;
             }
 

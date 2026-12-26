@@ -18,7 +18,7 @@ RUN apt-get update \
     && apt-key adv --homedir ~/.gnupg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys E5267A6C \
     && apt-key adv --homedir ~/.gnupg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C300EE8C \
     && echo "deb http://ppa.launchpad.net/ondrej/php/ubuntu jammy main" > /etc/apt/sources.list.d/ppa_ondrej_php.list \
-    && curl -sL https://deb.nodesource.com/setup_lts.x | bash - \
+    && curl -sL https://deb.nodesource.com/setup_22.x | bash - \
     && curl -sS https://dl.yarnpkg.com/debian/pubkey.gpg | apt-key add - \
     && echo "deb https://dl.yarnpkg.com/debian/ stable main" | tee /etc/apt/sources.list.d/yarn.list \
     && apt-get update \
@@ -41,11 +41,10 @@ RUN apt-get update \
        php8.4-redis \
        php8.4-sqlite3 \
        php8.4-soap \
-       php8.4-xdebug \
        php8.4-xml \
        php8.4-yaml \
        php8.4-zip \
-    && php -r "readfile('http://getcomposer.org/installer');" | php -- --install-dir=/usr/bin/ --filename=composer \
+    && php -r "readfile('https://getcomposer.org/installer');" | php -- --install-dir=/usr/bin/ --filename=composer \
     && apt-get install -y mysql-client \
     && apt-get install -y nodejs \
     && apt-get install -y yarn \
@@ -72,19 +71,16 @@ COPY ./veriscope_ta_dashboard/docker/8.0/php.ini /etc/php/8.4/fpm/conf.d/99-serv
 COPY ./veriscope_ta_dashboard/docker/8.0/www.conf /etc/php/8.4/fpm/pool.d/www.conf
 RUN chmod +x /usr/local/bin/start-container
 
-# Copy Laravel application code (excluding .env which is copied separately)
+# Copy Laravel application code. The .env files stay out of the image; compose mounts them.
 COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_dashboard /var/www/html
 COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_node /var/www/veriscope_ta_node
 
 # Install PHP dependencies
-RUN cd /var/www/html && composer install --optimize-autoloader --no-interaction
-
-# Copy .env file into the image for runtime configuration
-COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_dashboard/.env /var/www/html/.env
+RUN cd /var/www/html && composer install --no-dev --optimize-autoloader --no-interaction
 
 # Install NPM dependencies and build frontend assets
-# This ensures assets are built with environment variables from .env
-RUN cd /var/www/html && npm install --legacy-peer-deps && npm run prod
+# The MIX_ values in .env go into the page scripts; the file itself is not kept
+RUN --mount=type=secret,id=dashboard_env,target=/var/www/html/.env cd /var/www/html && npm install --legacy-peer-deps && npm run prod
 
 # Create Laravel writable directories if they don't exist
 RUN mkdir -p /var/www/html/storage/app \

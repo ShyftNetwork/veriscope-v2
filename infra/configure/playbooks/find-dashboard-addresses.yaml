@@ -1,0 +1,28 @@
+---
+# The firewall on a separate Nethermind server lets in only the dashboard servers. Ask each
+# dashboard server which address it uses to reach Nethermind, so nobody has to look it up.
+- name: Find the addresses of the dashboard servers
+  hosts: web
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+
+    - name: Ask which address is used to reach Nethermind
+      ansible.builtin.shell: |
+        ip=$(getent ahostsv4 {{ nm_host | quote }} | awk 'NR == 1 { print $1 }')
+        [ -n "$ip" ] && ip -4 -o route get "$ip" | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+      register: route_to_nethermind
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: nm_host is defined and not nethermind_is_local | bool
+
+    - name: Remember the address
+      ansible.builtin.set_fact:
+        nethermind_client_ip: "{{ route_to_nethermind.stdout | trim }}"
+      when: route_to_nethermind.stdout | default('') | trim | length > 0
+
+    - name: Check that the address is known
+      ansible.builtin.assert:
+        that: nethermind_is_local | bool or nethermind_client_ip is defined or private_ip is defined
+        fail_msg: Could not find the address this server uses to reach {{ nm_host | default('Nethermind') }}. Check nm_host, or set private_ip for this host in the inventory.

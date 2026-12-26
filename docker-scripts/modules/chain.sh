@@ -339,6 +339,9 @@ setup_chain_config() {
             portable_sed 's|redis://127.0.0.1:6379|redis://redis:6379|g' veriscope_ta_node/.env
             portable_sed 's|/opt/veriscope/veriscope_ta_node/artifacts/|/app/artifacts/|g' veriscope_ta_node/.env
 
+            # The template has no Redis password, and Redis refuses the node without one
+            generate_redis_credentials || return 1
+
             echo_info "TA node .env configured (changes are immediately visible in container via bind mount)"
             echo_warn "Remember to run 'create-sealer' to generate Trust Anchor keypair"
         else

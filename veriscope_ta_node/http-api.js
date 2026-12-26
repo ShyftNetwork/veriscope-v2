@@ -1,17 +1,15 @@
 const express = require('express');
-const cookieParser = require('cookie-parser');
 const createError = require('http-errors');
 const bodyParser = require('body-parser');
 const winston = require('winston');
 
-const ethers = require("ethers");
-const Web3 = require('web3');
+const { ethers, normalizePrivateKey, makeProvider } = require('./lib/eth');
 const dotenv = require('dotenv');
 
 dotenv.config();
 
 const services = require('./services');
-const EthereumEvents = require('@0xhamachi/ethereum-events');
+const EthereumEvents = require('./lib/ethereum-events');
 const fs = require('fs');
 var _ = require('underscore');
 const Keyv = require('keyv');
@@ -21,9 +19,9 @@ const keyv = new Keyv(process.env.REDIS_URI);
 keyv.on('error', err => {
   logger.error('Keyv Redis connection error:', err);
 });
-const jwt = require('express-jwt');
+const { installAuth } = require('./lib/auth');
+const { isLastAttempt } = require('./lib/transactions');
 const utility = require('./utility');
-const session = require('express-session');
 
 
 const logger = winston.createLogger({
@@ -65,14 +63,10 @@ const testNetHttpUrl = process.env.HTTP;
 const httpPort = process.env.HTTP_API_PORT;
 const webhookClientSecret = process.env.WEBHOOK_CLIENT_SECRET;
 
-let provider = new ethers.providers.JsonRpcProvider(process.env.HTTP);
-let customWsProvider = new ethers.providers.WebSocketProvider(process.env.WS);
+let provider = makeProvider(process.env.HTTP);
 
-
-let trustAnchorWallet = new ethers.Wallet(((process.env.TRUST_ANCHOR_PK).split(','))[0], provider);
+let trustAnchorWallet = new ethers.Wallet(normalizePrivateKey(((process.env.TRUST_ANCHOR_PK).split(','))[0]), provider);
 let trustAnchorAccount = (((process.env.TRUST_ANCHOR_ACCOUNT)).split(','))[0];
-
-let web3 = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
 
 function attachedContract(addr, fn) {
   artifact = require(process.env.CONTRACTS + fn);
@@ -90,16 +84,8 @@ let TrustAnchorExtraData_Generic = attachedContract(process.env.TRUST_ANCHOR_EXT
 //APIS
 
 const app = express();
+installAuth(app, webhookClientSecret);
 app.use(bodyParser.json());
-app.use(cookieParser())
-app.use(session({
-  secret: webhookClientSecret,
-  resave: false,
-  saveUninitialized: true,
-  cookie: {
-    secure: false
-  }
-}))
 
 var queue = services.bull.queue;
 
@@ -109,37 +95,6 @@ app.use(function(req, res, next) {
   req['bull'] = app.locals.bull;
   next();
 })
-
-
-app.use(jwt({
-  secret: webhookClientSecret,
-  algorithms: ['HS256'],
-  credentialsRequired: true,
-  getToken: function fromCookieOrQuerystring(req) {
-    // query token
-    if (req.query && req.query.token) {
-      req.session.token = req.query.token;
-      return req.query.token;
-    } else if (req.session.token) {
-      return req.session.token;
-    }
-
-    return null;
-
-  }
-}));
-
-
-app.use(function(err, req, res, next) {
-
-  if (req.url.includes("arena") && err.name === 'UnauthorizedError') {
-    req.session.destroy();
-    return res.status(401).send('Invalid token');
-  }
-
-  next();
-});
-
 
 
 app.use('/', services.bull.arena);
@@ -181,12 +136,12 @@ const options = {
   pollInterval: 1000, // period between polls in milliseconds (default: 13000)
   confirmations: 1, // n° of confirmation blocks (default: 12)
   chunkSize: 10000, // n° of blocks to fetch at a time (default: 10000)
-  concurrency: 10, // maximum n° of concurrent web3 requests (default: 10)
+  concurrency: 10, // maximum n° of concurrent RPC requests (default: 10)
   backoff: 1000 // retry backoff in milliseconds (default: 1000)
 };
 
 
-ethereumEvents = new EthereumEvents(web3, contracts, options);
+ethereumEvents = new EthereumEvents(provider, contracts, options);
 
 
 async function startSync() {
@@ -228,7 +183,12 @@ ethereumEvents.on('block.confirmed', async (blockNumber, events, done) => {
   //set startBlock
   logger.info(`block.confirmed`);
   logger.info(`startBlock: ${blockNumber}`);
-  await keyv.set('startBlock', blockNumber);
+  // Only the restart position: the next block writes it again
+  try {
+    await keyv.set('startBlock', blockNumber);
+  } catch (err) {
+    logger.error('startBlock not saved: ' + err.message);
+  }
   pipe(events, done)
 });
 
@@ -334,40 +294,22 @@ function transform_EVT_verifyTrustAnchor(events, done) {
   });
 }
 
+const transforms = {
+  EVT_setAttestation: transform_EVT_setAttestation,
+  EVT_setTrustAnchorKeyValuePairCreated: transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated,
+  EVT_setTrustAnchorKeyValuePairUpdated: transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated,
+  EVT_setDataRetrievalParametersCreated: transform_EVT_setDataRetrievalParametersCreated,
+  EVT_setValidationForKeyValuePairData: transform_EVT_setValidationForKeyValuePairData,
+  EVT_verifyTrustAnchor: transform_EVT_verifyTrustAnchor,
+};
+
+// One block can hold different kinds of events
 function pipe(events, done) {
-  if (events.length) {
-    switch (events[0].name) {
-      case 'EVT_setAttestation':
-        transform_EVT_setAttestation(events, done);
-        break;
-      case 'EVT_setTrustAnchorKeyValuePairCreated':
-        transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated(events, done);
-        break;
-      case 'EVT_setTrustAnchorKeyValuePairUpdated':
-        transform_EVT_setTrustAnchorKeyValuePairCreatedOrupdated(events, done);
-        break;
-      case 'EVT_setDataRetrievalParametersCreated':
-        transform_EVT_setDataRetrievalParametersCreated(events, done);
-        break;
-      case 'EVT_setValidationForKeyValuePairData':
-        transform_EVT_setValidationForKeyValuePairData(events, done);
-        break;
-      case 'EVT_verifyTrustAnchor':
-        transform_EVT_verifyTrustAnchor(events, done);
-        break;
-      default:
-        done();
-    }
-    done();
-  }
+  events.forEach((evt) => {
+    if (Object.hasOwn(transforms, evt.name)) transforms[evt.name]([evt], () => {});
+  });
   done();
 }
-
-
-
-
-
-
 
 app.get('/refresh_event_sync', async (req, res) => {
   ethereumEvents.stop();
@@ -407,28 +349,9 @@ app.get('/create-new-user-account', (req, res) => {
         console.log(error);
       }
 
-      var account_logger = {
-        prefname: TRUST_ANCHOR_PREFNAME[theNumber],
-        address: TRUST_ANCHOR_ACCOUNT[theNumber],
-        private_key: "xxxxxxxxxx",
-        public_key: ta_public_key,
-        signature_hash: ta_sign_template
-      };
-
-      var data_logger = {
-        account: account_logger
-      };
-
-      var obj_logger = {
-        user_id: user_id,
-        message: "create-new-user-account",
-        data: data_logger
-      };
-
       var account = {
         prefname: TRUST_ANCHOR_PREFNAME[theNumber],
         address: TRUST_ANCHOR_ACCOUNT[theNumber],
-        private_key: TRUST_ANCHOR_PK[theNumber],
         public_key: ta_public_key,
         signature_hash: ta_sign_template
       };
@@ -448,7 +371,7 @@ app.get('/create-new-user-account', (req, res) => {
         data : dataResult
       };
 
-      logger.info(obj_logger);
+      logger.info(obj);
       utility.sendWebhookMessage(obj);
       res.sendStatus(200);
 
@@ -674,9 +597,6 @@ app.get('/ta-get-attestation-array-for-ta-account/:account', (req, res) => {
   res.sendStatus(201);
 });
 
-app.get('/', (req, res) => {
-  res.sendStatus(200);
-});
 
 
 /*
@@ -735,12 +655,14 @@ keyv.on('error', (err) => {
 
 
 
-app.listen(httpPort, async () => {
-  await keyv.clear();
+app.listen(httpPort, process.env.HTTP_API_HOST || '0.0.0.0', async () => {
   _.each((process.env.TRUST_ANCHOR_PK).split(","), async  function(pk)  {
-    let signer = new ethers.Wallet(pk, provider);
+    let signer = new ethers.Wallet(normalizePrivateKey(pk), provider);
     let addr   = await signer.getAddress();
-    nonceCount = await signer.getTransactionCount();
+    // Keep startBlock: if the chain is not ready yet this process stops here, and without
+    // startBlock the next start would send every old event again
+    await keyv.delete(`nonceCount_${addr}`);
+    let nonceCount = await provider.getTransactionCount(addr, 'pending');
     await keyv.set(`nonceCount_${addr}`, nonceCount);
    });
   logger.info('listening on ' + httpPort);
@@ -781,7 +703,9 @@ queue.taSetAttestationStatusCheck.on('completed', function(job, response) {
 });
 
 queue.taSetAttestationStatusCheck.on('failed', function(job, err) {
-  queue.taEmptyTransaction.add(job.data, services.bull.opts);
+  if (isLastAttempt(job)) {
+    queue.taEmptyTransaction.add(job.data, services.bull.opts);
+  }
   // A job failed.
   logger.error('taSetAttestationStatusCheck: failed job err', err);
 });

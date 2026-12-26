@@ -31,8 +31,8 @@ readonly CONTAINER_APP="veriscope-app"
 readonly CONTAINER_TA_NODE="veriscope-ta-node"
 readonly CONTAINER_CERTBOT="veriscope-certbot"
 
-readonly RESETTABLE_VOLUMES="postgres_data redis_data app_data artifacts"
-readonly ALL_VOLUMES="postgres_data redis_data app_data artifacts nethermind_data certbot_conf certbot_www"
+readonly RESETTABLE_VOLUMES="postgres_data postgres17_data redis_data app_data artifacts"
+readonly ALL_VOLUMES="postgres_data postgres17_data redis_data app_data artifacts nethermind_data certbot_conf certbot_www"
 
 readonly TUNNEL_STARTUP_WAIT=5
 readonly SERVICE_STARTUP_WAIT=15
@@ -64,6 +64,8 @@ source "${MODULES_DIR}/ssl.sh"
 source "${MODULES_DIR}/chain.sh"
 source "${MODULES_DIR}/secrets.sh"
 source "${MODULES_DIR}/services.sh"
+source "${MODULES_DIR}/migrate.sh"
+source "${MODULES_DIR}/guide.sh"
 
 # ============================================================================
 # SCRIPT-SPECIFIC FUNCTIONS
@@ -188,16 +190,18 @@ tunnel_logs() {
     docker logs -f veriscope-tunnel
 }
 install_redis_bloom() {
-    echo_info "RedisBloom is already included in the Redis container!"
-    echo_info ""
-    echo_info "docker-compose.yml uses redis/redis-stack which includes:"
-    echo "  - RedisBloom (bloom filters)"
-    echo "  - RedisJSON (JSON document storage)"
-    echo "  - RedisSearch (full-text search)"
-    echo "  - RedisGraph (graph database)"
-    echo "  - RedisTimeSeries (time series data)"
+    echo_info "Bloom filter support is built into the Redis 8 container (redis:8.2.x)."
+    echo_info "Redis 8 Open Source ships these modules inside redis-server:"
+    echo "  - Probabilistic (bloom/cuckoo filters, bf.* commands)"
+    echo "  - JSON"
+    echo "  - Query engine (search)"
+    echo "  - Time series"
     echo ""
-    echo_info "RedisInsight UI available at: http://localhost:8001"
+    if docker compose -f "$COMPOSE_FILE" exec -T redis redis-cli MODULE LIST 2>/dev/null | tr -d '\r' | grep -qx bf; then
+        echo_info "✓ bf module reported by the running Redis container"
+    else
+        echo_warn "Redis container not running or bf module not reported; start the stack and re-run health"
+    fi
     echo_info "No additional installation needed!"
 }
 setup_nginx_config() {
@@ -284,6 +288,9 @@ perform_full_install() {
         fi
     }
 
+    # Before anything is changed
+    confirm_new_install || return 1
+
     # Step 1: Pre-flight checks
     step_info "Running pre-flight checks..."
 
@@ -320,9 +327,12 @@ perform_full_install() {
     fi
 
     # Step 4: Generate credentials
-    step_info "Generating PostgreSQL credentials..."
+    step_info "Generating PostgreSQL and Redis credentials..."
     if ! generate_postgres_credentials; then
         abort_install "Failed to generate credentials"
+    fi
+    if ! generate_redis_credentials; then
+        abort_install "Failed to generate Redis credentials"
     fi
 
     # Step 5: Build images
@@ -471,7 +481,7 @@ menu() {
     echo "Setup & Installation:"
     echo "  1) Check requirements"
     echo "  2) Build Docker images"
-    echo "  3) Generate PostgreSQL credentials"
+    echo "  3) Generate PostgreSQL and Redis credentials"
     echo "  4) Setup chain configuration (copy artifacts)"
     echo "  5) Generate Trust Anchor keypair (sealer)"
     echo "  6) Obtain SSL certificate (Let's Encrypt)"
@@ -482,11 +492,12 @@ menu() {
     echo "  11) Install Horizon"
     echo "  12) Install Passport environment"
     echo "  13) Install address proofs"
-    echo "  14) Install Redis Bloom filter"
+    echo "  14) Verify bloom filter support (Redis 8 built-in)"
     echo "  15) Refresh static nodes from ethstats"
     echo "  16) Regenerate webhook secret"
     echo "  17) Update chainspec from remote URL"
     echo "  i) Full Install (all of the above)"
+    echo "  w) Upgrade this node, or move a node to or from this server"
     echo ""
     echo "Service Management:"
     echo "  s) Show service status"
@@ -521,6 +532,7 @@ menu() {
     echo "Backup & Restore:"
     echo "  b) Backup database"
     echo "  t) Restore database"
+    echo "  M) Migrate PostgreSQL 12 data to PostgreSQL 17"
     echo ""
     echo "Dangerous Operations:"
     echo "  v) Reset volumes (PostgreSQL & Redis)"
@@ -543,6 +555,7 @@ menu() {
             ;;
         3)
             generate_postgres_credentials
+            generate_redis_credentials
             ;;
         4)
             setup_chain_config
@@ -589,6 +602,10 @@ menu() {
         i)
             # Run full installation in interactive mode
             perform_full_install "true"
+            ;;
+        w)
+            start_guide
+            if [ "$GUIDE_ACTION" != menu ]; then run_guide_action; fi
             ;;
         s)
             show_status
@@ -660,6 +677,9 @@ menu() {
             read -r backup_file
             restore_database "$backup_file"
             ;;
+        M)
+            migrate_postgres_to_17
+            ;;
         v)
             reset_volumes
             ;;
@@ -683,8 +703,9 @@ menu() {
 
 # Main execution
 if [ $# -eq 0 ]; then
-    # Interactive mode
-    menu
+    # Interactive mode. Piped input goes straight to the menu, as before
+    if [ -t 0 ]; then start_guide; fi
+    run_guide_action
 else
     # Command line mode
     case "$1" in
@@ -752,6 +773,13 @@ else
             ;;
         gen-postgres)
             generate_postgres_credentials
+            generate_redis_credentials
+            ;;
+        gen-redis)
+            generate_redis_credentials
+            ;;
+        migrate-postgres)
+            migrate_postgres_to_17
             ;;
         setup-chain)
             setup_chain_config
@@ -811,6 +839,20 @@ else
             # Run full installation in CLI mode
             perform_full_install "false"
             ;;
+        upgrade)
+            upgrade_services
+            ;;
+        prepare-import)
+            shift
+            prepare_import "$@"
+            ;;
+        import)
+            shift
+            import_server "$@"
+            ;;
+        chain-status)
+            chain_status
+            ;;
         backup)
             backup_database
             ;;
@@ -830,6 +872,10 @@ else
             echo "  check                      - Check Docker requirements"
             echo "  preflight                  - Run pre-flight system checks (ports, disk, network)"
             echo "  build                      - Build Docker images"
+            echo "  upgrade                    - Upgrade an existing install to this version of the code"
+            echo "  prepare-import <network> <host> - New server: build the images and sync the chain"
+            echo "  import <file>              - New server: load a file made by scripts/migrate-export.sh"
+            echo "  chain-status               - Show how far the chain has synced"
             echo "  start                      - Start all services"
             echo "  stop                       - Stop all services"
             echo "  restart                    - Restart all services"
@@ -848,7 +894,9 @@ else
             echo "  tunnel-stop                - Stop ngrok tunnel"
             echo "  tunnel-url                 - Get ngrok tunnel URL"
             echo "  tunnel-logs                - View ngrok tunnel logs"
-            echo "  gen-postgres               - Generate PostgreSQL credentials"
+            echo "  gen-postgres               - Generate PostgreSQL and Redis credentials"
+            echo "  gen-redis                  - Generate/propagate Redis password only"
+            echo "  migrate-postgres           - Migrate PostgreSQL 12 data (legacy volume) to PostgreSQL 17"
             echo "  setup-chain                - Setup chain-specific configuration"
             echo "  create-sealer              - Generate Trust Anchor Ethereum keypair"
             echo "  obtain-ssl                 - Obtain SSL certificate (Let's Encrypt)"
@@ -859,7 +907,7 @@ else
             echo "  install-horizon            - Install Laravel Horizon"
             echo "  install-passport-env       - Install Passport environment"
             echo "  install-address-proofs     - Install address proofs"
-            echo "  install-redis-bloom        - Install Redis Bloom filter"
+            echo "  install-redis-bloom        - Verify bloom filter support (Redis 8 built-in)"
             echo "  refresh-static-nodes       - Refresh static nodes from ethstats"
             echo "  regenerate-webhook-secret  - Regenerate webhook shared secret"
             echo "  update-chainspec           - Update chainspec from remote URL"

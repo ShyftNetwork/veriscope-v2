@@ -57,5 +57,5 @@ all:
       firstname: Krishna
       lastname: Vasudeva
       email: krishna@shyft.network
-      # optional password
-      password: mysupersecretpassword*!1
+      # Without a password, a random one is made and stored in the folder above
+      # password:

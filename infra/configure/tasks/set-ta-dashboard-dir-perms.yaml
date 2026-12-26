@@ -18,12 +18,12 @@
   become: true
   when: operation in ['install', 'update']
 
-# chmod -R 0770 ./storage
-- name: Recursively change veriscope_ta_dashboard/storage dir mode to 0774
+# It holds the Passport and encryption keys: nothing for other users
+- name: Let only the services and PHP use veriscope_ta_dashboard/storage
   ansible.builtin.file:
     path: "{{ dashboard_root }}/storage"
     state: directory
     recurse: true
-    mode: 0774
+    mode: u=rwX,g=rwX,o=
   become: true
   when: operation in ['install', 'update']

@@ -61,9 +61,12 @@ class DataExternalJob implements ShouldQueue
 
       } else {
 
+        // First, so that a quick answer finds it
+        $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
+
         WebhookCall::create()
         ->url($url)
-        ->meta(['invokedMethod' => $this->invokedMethod, 'hasState' => true])
+        ->meta(['counterparty' => true, 'invokedMethod' => $this->invokedMethod, 'hasState' => true])
         ->payload([
           "eventType" => $this->invokedMethod,
           "kycTemplate" => $kycTemplateJSON['data']
@@ -71,7 +74,6 @@ class DataExternalJob implements ShouldQueue
         ->doNotSign()
         ->dispatch();
 
-        $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
 
       }
 

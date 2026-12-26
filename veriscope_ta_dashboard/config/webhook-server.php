@@ -68,4 +68,9 @@ return [
      * underlying job that performs the webhook request.
      */
     'tags' => [],
+
+    /*
+     * Refuses redirects, and private addresses for URLs published on chain.
+     */
+    'webhook_job' => \App\Jobs\SafeWebhookJob::class,
 ];

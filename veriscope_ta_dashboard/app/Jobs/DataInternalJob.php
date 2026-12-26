@@ -59,6 +59,9 @@ class DataInternalJob implements ShouldQueue
       {
           // If transaction is a test transaction then automate auto-reply and set webhook to received
 
+          // First, so that a quick answer finds it
+          $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
+
           WebhookCall::create()
           ->url($webhook_url->value)
           ->meta(['invokedMethod' => $this->invokedMethod, 'hasState' => true])
@@ -69,10 +72,12 @@ class DataInternalJob implements ShouldQueue
           ->useSecret($webhook_secret->value)
           ->dispatch();
 
-          $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
 
       } else {
-         new \Exception("Missing webhook_url or webhook_secret");
+         // Record it as failed, so that it shows and retry_kyc_template can send it later
+         Log::error("{$this->invokedMethod} not sent: webhook_url or webhook_secret is not set (Constants page)");
+         $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_SENT");
+         $this->model->webhook_status()->transitionTo($to = "{$this->invokedMethod}_FAILED");
       }
 
 

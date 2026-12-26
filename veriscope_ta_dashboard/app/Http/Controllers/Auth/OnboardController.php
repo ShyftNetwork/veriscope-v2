@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\File;
-use App\Http\Requests\UserCreatePasswordRequest;
 
 class OnboardController extends Controller
 {
@@ -29,53 +28,6 @@ class OnboardController extends Controller
   }
 
     /**
-     * Collect additional data and build job in the state machine for 4stop verification
-     *
-     * @param  string  $token
-     * @return \Illuminate\Http\Response
-     */
-
-
-    public function passwordSet(Request $request, $token)
-    {
-      $user = User::where('remember_token', $token)->firstOrFail();
-
-      return response()->view('.auth.passwords.set', compact('user', 'token'));
-    }
-
-    /**
-     * Collect additional data and build job in the state machine for 4stop verification
-     *
-     * @param  string  $token
-     * @return \Illuminate\Http\Response
-     */
-
-
-    public function passwordAssign(UserCreatePasswordRequest $request)
-    {
-      $input = $request->all();
-
-      $password = bcrypt($input['password']);
-
-      $user = User::where(
-        [
-          ['remember_token', $input['token']],
-          ['email', $input['email']]
-        ]
-      )->firstOrFail();
-
-      $user->update(['password' => $password, 'remember_token' => null, 'marketing_subscribe' => empty($input['marketing_subscribe']) ? 0 : 1, 'legal_agree' => 1]);
-
-      // auto login use attempt instead of login
-      if(Auth::attempt(['email' => $input['email'], 'password' => $input['password']])) {
-        // Authentication passed...
-        // return redirect()->route('welcome');
-        return redirect()->intended('auth/attestations/manage-organization');
-      }
-      return redirect()->route('login');
-    }
-
-    /**
      * Update password from the settings page
      *
      * @return \Illuminate\Http\Response
@@ -86,6 +38,7 @@ class OnboardController extends Controller
     {
       $input = request()->all();
       $this->validate(request(), [
+        'old_password'    => 'required|string',
         'password'        => 'required|min:8|regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/|confirmed',
       ]);
 
@@ -116,8 +69,14 @@ class OnboardController extends Controller
     {
       $input = request()->all();
 
+      // The email address receives password reset links, so changing it needs the password
+      $this->validate(request(), [
+        'email'            => 'required|string|email|max:255|unique:users,email,'.Auth::id(),
+        'confirm_email'    => 'required|same:email',
+        'current_password' => 'required|current_password:web',
+      ]);
+
       $email = $input['email'];
-      $confirm_email = $input['confirm_email'];
       if(Auth::user()->update(['email' => $email])) {
         Session::flash('flash_message', 'Successfully updated email.');
         Session::flash('flash_type', 'success');
@@ -128,21 +87,6 @@ class OnboardController extends Controller
 
 
       return redirect()->route('settings');
-    }
-
-    /**
-     * Collect additional data and build job in the state machine for 4stop verification
-     *
-     * @return \Illuminate\Http\Response
-     */
-
-
-    public function kyc()
-    {
-        if(Auth::user()->isMember()) {
-            return redirect()->route('shyft-id');
-        }
-        return response()->view('.auth.kyc');
     }
 
 }

@@ -33,16 +33,21 @@ class Kernel extends HttpKernel
             \App\Http\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
             \Illuminate\Session\Middleware\StartSession::class,
-            // \Illuminate\Session\Middleware\AuthenticateSession::class,
+            // Ends a user's other sessions when their password changes
+            \Illuminate\Session\Middleware\AuthenticateSession::class,
             \Illuminate\View\Middleware\ShareErrorsFromSession::class,
             \App\Http\Middleware\VerifyCsrfToken::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
             \App\Http\Middleware\SentryContext::class,
+            // Applies to every web route, including package routes (Passport, Horizon,
+            // broadcasting). Must stay before CreateFreshApiToken, whose cookie grants
+            // API access and so may only be issued once the OTP has been entered.
+            \App\Http\Middleware\Google2FAMiddleware::class,
             \Laravel\Passport\Http\Middleware\CreateFreshApiToken::class,
         ],
 
         'api' => [
-          'throttle:120,1',
+          'throttle:200,1',
           \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ],
     ];
@@ -66,6 +71,8 @@ class Kernel extends HttpKernel
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'role' => \HttpOz\Roles\Middleware\VerifyRole::class,
         'group' => \HttpOz\Roles\Middleware\VerifyGroup::class,
+        'own.id' => \App\Http\Middleware\OwnUserId::class,
+        'admin.only' => \App\Http\Middleware\AdminOnly::class,
         'shyft.revoked' => \App\Http\Middleware\RedirectIfAccessRevoked::class,
         'force.dashboard' => \App\Http\Middleware\RedirectAuthToDashboard::class,
         'check.signature' => \App\Http\Middleware\CheckSignature::class,

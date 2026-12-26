@@ -1,0 +1,28 @@
+---
+# ppa:ondrej/nginx was removed from Launchpad. Hosts that still list it get an
+# error from every apt update, so set the entry aside (apt ignores *.disabled).
+- name: Find the removed ondrej/nginx apt source
+  ansible.builtin.find:
+    paths: /etc/apt/sources.list.d
+    patterns: ['*.list', '*.sources']
+    contains: '.*ondrej/nginx.*'
+  register: dead_nginx_sources
+  become: true
+
+- name: Disable the removed ondrej/nginx apt source
+  ansible.builtin.command:
+    cmd: mv {{ item.path | quote }} {{ (item.path + '.disabled') | quote }}
+    removes: "{{ item.path }}"
+  loop: "{{ dead_nginx_sources.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  become: true
+
+# Redis revoked its old signing key in December 2026
+- name: Replace the revoked Redis signing key
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../../../scripts/update-redis-key.sh {{ redis_key_mode | default('') }}"
+    executable: /bin/bash
+  register: redis_key
+  changed_when: "'Redis' in redis_key.stdout"
+  become: true

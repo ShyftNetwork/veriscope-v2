@@ -19,6 +19,13 @@ source "${SCRIPT_DIR}/docker-ops.sh"
 # LARAVEL SETUP AND CONFIGURATION
 # ============================================================================
 
+restart_app_for_new_key() {
+    # The websocket server and Horizon read the application key only when they start. With the
+    # old one, the browser gets "Invalid Signature" and pages miss every live update.
+    echo_info "Restarting the app so that it uses the new key..."
+    docker compose -f "$COMPOSE_FILE" restart app
+}
+
 # Full Laravel setup (similar to install_or_update_laravel)
 # Comprehensive setup including dependencies, migrations, seeding, and asset building
 # Returns: 0 on success, 1 on failure
@@ -26,7 +33,7 @@ full_laravel_setup() {
     echo_info "Running full Laravel setup..."
 
     echo_info "Installing Composer dependencies..."
-    if ! docker compose -f "$COMPOSE_FILE" exec app composer install; then
+    if ! docker compose -f "$COMPOSE_FILE" exec app composer install --no-dev; then
         echo_error "Composer install failed"
         return 1
     fi
@@ -36,41 +43,47 @@ full_laravel_setup() {
         echo_warn "Database migrations failed or already up to date"
     fi
 
-    echo_info "Seeding database..."
-    if docker compose -f "$COMPOSE_FILE" exec app php artisan db:seed --force; then
-        echo_info "Database seeded successfully"
+    # First install only. New keys would make existing encrypted data unreadable.
+    if docker compose -f "$COMPOSE_FILE" exec -T app sh -c "grep -qE '^APP_KEY=.+' .env && test -s storage/app/eloquent_encryption"; then
+        echo_info "Existing install: keeping the application, Passport and encryption keys"
     else
-        echo_warn "Database seeding failed (may already be seeded)"
-    fi
+        echo_info "Seeding database..."
+        if docker compose -f "$COMPOSE_FILE" exec app php artisan db:seed --force; then
+            echo_info "Database seeded successfully"
+        else
+            echo_warn "Database seeding failed (may already be seeded)"
+        fi
 
-    echo_info "Generating application key..."
-    docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
+        echo_info "Generating application key..."
+        docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
 
-    echo_info "Installing Passport..."
-    docker compose -f "$COMPOSE_FILE" exec app php artisan passport:install --force
+        echo_info "Installing Passport..."
+        # Create the tables first: passport:install asks before it runs migrations in
+        # production, "No" is the default, and without them no client is created
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan vendor:publish --tag=passport-migrations
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan migrate --force
+        docker compose -f "$COMPOSE_FILE" exec -T app php artisan passport:install --force --no-interaction
 
-    # Fix OAuth key permissions (passport:install creates them as root)
-    echo_info "Fixing OAuth key permissions..."
-    docker compose -f "$COMPOSE_FILE" exec app chown serviceuser:serviceuser /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" exec app chmod 600 /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
+        # Fix OAuth key permissions (passport:install creates them as root)
+        echo_info "Fixing OAuth key permissions..."
+        docker compose -f "$COMPOSE_FILE" exec app chown serviceuser:serviceuser /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
+        docker compose -f "$COMPOSE_FILE" exec app chmod 600 /var/www/html/storage/oauth-private.key /var/www/html/storage/oauth-public.key 2>/dev/null || true
 
-    echo_info "Generating encryption key..."
-    # Check if encryption keys already exist by looking for ENCRYPTION_KEY in .env
-    if docker compose -f "$COMPOSE_FILE" exec -T app grep -q "^ENCRYPTION_KEY=" .env 2>/dev/null; then
-        echo_info "Encryption keys already exist, skipping..."
-    else
+        echo_info "Generating encryption key..."
         docker compose -f "$COMPOSE_FILE" exec -T app php artisan encrypt:generate
+
+        restart_app_for_new_key || return 1
     fi
 
     echo_info "Installing Node.js dependencies..."
     docker compose -f "$COMPOSE_FILE" exec app npm install --legacy-peer-deps
 
     echo_info "Building frontend assets..."
-    if docker compose -f "$COMPOSE_FILE" exec app npm run development; then
+    if docker compose -f "$COMPOSE_FILE" exec app npm run prod; then
         echo_info "Frontend assets built successfully"
     else
         echo_warn "Frontend build failed or completed with warnings"
-        echo_info "You can rebuild later with: docker compose exec app npm run development"
+        echo_info "You can rebuild later with: docker compose exec app npm run prod"
     fi
 
     echo_info "Full Laravel setup completed"
@@ -81,6 +94,7 @@ full_laravel_setup() {
 generate_app_key() {
     echo_info "Generating Laravel application key..."
     docker compose -f "$COMPOSE_FILE" exec app php artisan key:generate --force
+    restart_app_for_new_key || return 1
     echo_info "Application key generated"
 }
 
@@ -96,6 +110,10 @@ clear_cache() {
     fi
 
     local failed=false
+
+    # cache:clear fails when nothing has been cached yet and this folder is missing
+    docker compose -f "$COMPOSE_FILE" exec -T app install -d -o serviceuser -g serviceuser \
+        /var/www/html/storage/framework/cache /var/www/html/storage/framework/cache/data || failed=true
 
     if ! docker compose -f "$COMPOSE_FILE" exec app php artisan cache:clear; then
         echo_warn "Failed to clear application cache"
@@ -274,7 +292,7 @@ install_laravel_deps() {
         return 1
     fi
 
-    if ! docker compose -f "$COMPOSE_FILE" exec app composer install; then
+    if ! docker compose -f "$COMPOSE_FILE" exec app composer install --no-dev; then
         echo_error "Failed to install Laravel dependencies"
         return 1
     fi
@@ -375,8 +393,22 @@ health_check() {
         all_healthy=false
     fi
 
-    # Test Redis connection from app
-    if docker compose -f "$COMPOSE_FILE" exec -T app sh -c "php -r \"(new Redis())->connect('redis', 6379);\"" >/dev/null 2>&1; then
+    # Test Redis connection from app (authenticated; password from env or the mounted .env)
+    if docker compose -f "$COMPOSE_FILE" exec -T app php >/dev/null 2>&1 <<'PHPCHECK'
+<?php
+$r = new Redis();
+$r->connect('redis', 6379);
+$p = getenv('REDIS_PASSWORD') ?: '';
+if ($p === '' && is_readable('/var/www/html/.env')
+    && preg_match('/^REDIS_PASSWORD=(.*)$/m', file_get_contents('/var/www/html/.env'), $m)) {
+    $p = trim($m[1], " \t\r\n\"'");
+}
+if ($p !== '' && $p !== 'null') {
+    $r->auth($p);
+}
+exit($r->ping() ? 0 : 1);
+PHPCHECK
+    then
         echo_info "✓ App can connect to Redis"
     else
         echo_error "✗ App cannot connect to Redis"

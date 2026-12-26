@@ -3,7 +3,7 @@
 namespace App\Rules;
 
 use Illuminate\Contracts\Validation\Rule;
-use Illuminate\Support\Facades\Log;
+use Symfony\Component\Process\Process;
 
 class CryptoProofVerification implements Rule
 {
@@ -49,12 +49,20 @@ class CryptoProofVerification implements Rule
       }elseif (!file_exists("/opt/veriscope/veriscope_addressproof/test.py")) {
         return true;
       } else {
-        $escaped_data = base64_encode($this->json_string_encode($value));
-        $cmd_str = "python3 /opt/veriscope/veriscope_addressproof/test.py {$this->expected_address} {$this->trust_anchor_pubkey} {$escaped_data}";
-        $command = escapeshellcmd($cmd_str);
+        // Values may come from other parties. Pass them as separate arguments with
+        // no shell, and refuse any the script could read as an option.
+        $arguments = [(string) $this->expected_address, (string) $this->trust_anchor_pubkey, base64_encode($this->json_string_encode($value))];
+        foreach ($arguments as $argument) {
+          if ($argument === '' || $argument[0] === '-') {
+            return false;
+          }
+        }
+
         try {
-            $output = shell_exec($command);
-        } catch (Exception $e) {
+            $process = new Process(array_merge(['python3', '/opt/veriscope/veriscope_addressproof/test.py'], $arguments));
+            $process->setTimeout(30)->run();
+            $output = trim($process->getOutput());
+        } catch (\Throwable $e) {
             return false;
         }
         $isValid  = filter_var($output, FILTER_VALIDATE_BOOLEAN);

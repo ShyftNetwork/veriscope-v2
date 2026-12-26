@@ -11,9 +11,9 @@
 
 - name: Get local web3 client version
   vars:
-    rpc_endpoint: "http://{{ nm_host | default(inventory_hostname, true) }}:8545"
+    rpc_endpoint: "http://127.0.0.1:8545"
     client_version_postdata: '{"id": 0, "jsonrpc": "2.0", "method": "web3_clientVersion", "params": []}'
-    client_version_cmd: "curl {{ rpc_endpoint }} -X POST --data {{ client_version_postdata | to_json }}"
+    client_version_cmd: "curl {{ rpc_endpoint }} -X POST -H 'Content-Type: application/json' --data {{ client_version_postdata | to_json }}"
   ansible.builtin.command: "{{ client_version_cmd }}"
   register: client_version_cmd_response
   until: client_version_cmd_response is not failed

@@ -1,4 +1,10 @@
 ---
+- name: Read the distribution version
+  ansible.builtin.setup:
+    gather_subset:
+      - '!all'
+      - min
+
 - name: Install pip3 and venv
   ansible.builtin.package:
     name:
@@ -6,22 +12,32 @@
       - python3-venv
   become: true
 
-- name: Ensure pip3 and setuptools are present
-  ansible.builtin.pip:
-    name:
-      - pip
-      - setuptools
-    executable: pip3
-    state: present
+# Ubuntu 23.04 and newer refuse system-wide pip installs, so use their packages
+- name: Install python packages from Ubuntu
+  ansible.builtin.package:
+    name: "{{ ['python3-setuptools', 'python3-boto3'] + (pip_packages | default([], true) | map('regex_replace', '^', 'python3-') | list) }}"
+  become: true
+  when: ansible_distribution == 'Ubuntu' and ansible_distribution_version is version('23.04', '>=')
 
-- name: Install boto3
-  ansible.builtin.pip:
-    name: boto3>1.24.0,<1.25.0
-    executable: pip3
+- name: Install python packages with pip
+  when: not (ansible_distribution == 'Ubuntu' and ansible_distribution_version is version('23.04', '>='))
+  block:
+    - name: Ensure pip3 and setuptools are present
+      ansible.builtin.pip:
+        name:
+          - pip
+          - setuptools
+        executable: pip3
+        state: present
 
-- name: Install other python packages
-  ansible.builtin.pip:
-    name: "{{ item }}"
-    executable: pip3
-  with_items: "{{ pip_packages }}"
-  when: pip_packages is defined and pip_packages is truthy
+    - name: Install boto3
+      ansible.builtin.pip:
+        name: boto3>1.24.0,<1.25.0
+        executable: pip3
+
+    - name: Install other python packages
+      ansible.builtin.pip:
+        name: "{{ item }}"
+        executable: pip3
+      with_items: "{{ pip_packages }}"
+      when: pip_packages is defined and pip_packages is truthy

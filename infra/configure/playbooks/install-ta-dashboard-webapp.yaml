@@ -5,7 +5,7 @@
   vars:
     app_url: "https://{{ inventory_hostname }}"
     shyft_onboarding_url: "https://{{ inventory_hostname }}"
-    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=20 chars=ascii_letters,digits', seed=inventory_hostname) }}"
+    webhook_client_secret: "{{ lookup('password', 'credentials/webhook-client-secret/' + inventory_hostname + ' length=64 chars=ascii_letters,digits') }}"
 
   tasks:
     - name: Fetch TA DB Cluster secrets
@@ -51,6 +51,60 @@
         success_msg: Required inputs provided. Proceeding to install and configure Trust Anchor Dashboard (PHP Laravel) app.
         fail_msg: Required inputs not provided. Please provide required values and try again.
       when: operation == 'install'
+
+    # Files made by the website must stay writable for the services, like the log and cache.
+    # Before the permissions below, so those also repair files made earlier.
+    - name: Create the php-fpm settings dir - Install TA Dashboard app
+      ansible.builtin.file:
+        path: /etc/systemd/system/php8.4-fpm.service.d
+        state: directory
+        mode: "0755"
+      become: true
+      when: operation in ['install', 'update']
+
+    - name: Let the services write to files made by the website - Install TA Dashboard app
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/php8.4-fpm.service.d/umask.conf
+        content: |
+          [Service]
+          UMask=0002
+        mode: "0644"
+      become: true
+      when: operation in ['install', 'update']
+
+    # Earlier versions used the php-fpm.sock link. PHP cannot repair it when it breaks, for
+    # example after a power cut, and then every page is a 502.
+    - name: Look for the nginx config - Install TA Dashboard app
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/ta-dashboard.conf
+        follow: true
+      register: dashboard_nginx_conf
+      become: true
+      when: operation == 'update'
+
+    - name: Point nginx at the PHP 8.4 socket - Install TA Dashboard app
+      ansible.builtin.replace:
+        path: "{{ dashboard_nginx_conf.stat.lnk_source | default('/etc/nginx/sites-enabled/ta-dashboard.conf') }}"
+        regexp: 'unix:[^;]*/php-fpm\.sock'
+        replace: unix:/run/php/php8.4-fpm.sock
+      become: true
+      register: nginx_php_socket
+      when: operation == 'update' and dashboard_nginx_conf.stat.exists
+
+    - name: Reload nginx - Install TA Dashboard app
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      become: true
+      when: operation == 'update' and nginx_php_socket is changed
+
+    - name: Restart php-fpm with these settings - Install TA Dashboard app
+      ansible.builtin.systemd:
+        name: php8.4-fpm
+        daemon_reload: true
+        state: restarted
+      become: true
+      when: operation in ['install', 'update']
 
     # pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
     # chown -R $SERVICE_USER .
@@ -107,18 +161,30 @@
         group: "{{ service_user }}"
       when: operation in ['install', 'update']
 
+    - name: Keep the passwords private - Install TA Dashboard app
+      ansible.builtin.file:
+        path: "{{ dashboard_config_path }}"
+        owner: "{{ service_user }}"
+        group: www-data
+        mode: '0640'
+      become: true
+      when: operation in ['install', 'update']
+
     # su $SERVICE_USER -c "npm install"
     - name: Install node.js deps of TA Dashboard app (npm install)
       community.general.npm:
         path: "{{ dashboard_root }}"
-        state: latest
+        # "latest" runs npm update, which ignores the lock file
+        ci: true
+      environment:
+        NPM_CONFIG_LEGACY_PEER_DEPS: "true"
       become: true
       become_user: "{{ service_user }}"
       when: operation in ['install', 'update']
 
     # su $SERVICE_USER -c "npm run development"
     - name: Start node.js components of TA Dashboard app (npm run)
-      shell: npm run development
+      shell: npm run prod
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
@@ -131,12 +197,29 @@
     # su $SERVICE_USER -c "php artisan migrate"
     - name: Install PHP deps of TA Dashboard app (composer install and php artisan migrate)
       shell: |
-        composer install
-        php artisan migrate
+        set -e
+        composer install --no-dev
+        php artisan migrate --force
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
       when: operation in ['install', 'update']
+
+    # Copies of the node's own key that old versions kept in the database. Any other key
+    # stays and is listed as KEEP. The output never contains a key.
+    - name: Remove spare copies of the node's key from the database - Install TA Dashboard app
+      ansible.builtin.command:
+        cmd: php artisan keys:purge --force
+        chdir: "{{ dashboard_root }}"
+      register: spare_keys
+      changed_when: true
+      ignore_errors: true
+      when: operation == 'update'
+
+    - name: Show which keys were erased or kept - Install TA Dashboard app
+      ansible.builtin.debug:
+        msg: "{{ (spare_keys.stdout_lines | default([])) + (spare_keys.stderr_lines | default([])) }}"
+      when: operation == 'update'
 
     # # ONLY ONCE. SHOULD not run on update
     # su $SERVICE_USER -c "php artisan db:seed"
@@ -146,15 +229,24 @@
     # su $SERVICE_USER -c "php artisan passportenv:link"
     # # ONLY ONCE. SHOULD not run on update
     - name: Deploy Trust Anchor dashboard app
+      # passport:install asks before it creates its tables in production, so create them first
       shell: |
-        php artisan db:seed
-        php artisan key:generate
-        php artisan passport:install
+        set -e
+        php artisan db:seed --force
+        php artisan key:generate --force
+        php artisan vendor:publish --tag=passport-migrations
+        php artisan migrate --force
+        php artisan passport:install --no-interaction
         php artisan encrypt:generate
         php artisan passportenv:link
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash
+      when: operation == 'install'
+
+    # The keys made above belong to the service user only, and PHP has to read them
+    - name: Set TA dashboard dir perms for the new keys - Install TA Dashboard app
+      ansible.builtin.import_tasks: ../tasks/set-ta-dashboard-dir-perms.yaml
       when: operation == 'install'
 
     # if ! test -s "/etc/systemd/system/ta.service"; then
@@ -178,12 +270,32 @@
         - ta
       when: operation == 'install'
 
+    # Browsers reach it through nginx. upgrade-veriscope.yaml restarts it at the end.
+    - name: Make the websocket server listen on this server only
+      ansible.builtin.replace:
+        path: /etc/systemd/system/ta-wss.service
+        regexp: 'websockets:serve *$'
+        replace: 'websockets:serve --host=127.0.0.1'
+      become: true
+      when: operation == 'update'
+
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    - name: Let services keep trying to start - Install TA Dashboard app
+      ansible.builtin.lineinfile:
+        path: "/etc/systemd/system/{{ item }}.service"
+        regexp: '^RestartSec='
+        insertafter: '^Restart='
+        line: RestartSec=5
+      become: true
+      with_items: [ta-wss, horizon]
+      when: operation == 'update'
+
     # systemctl daemon-reload
     - name: Force systemd to reload configs - Install TA Dashboard app
       ansible.builtin.systemd:
         daemon_reload: true
       become: true
-      when: operation == 'install'
+      when: operation in ['install', 'update']
 
     # echo "Restarting PHP-based services..."
     # systemctl enable ta-schedule
@@ -213,9 +325,10 @@
     # popd >/dev/null
     - name: Publish horizon - Install TA Dashboard app
       shell: |
-        composer update
+        set -e
+        composer install --no-dev
         php artisan horizon:publish
-        php artisan migrate
+        php artisan migrate --force
       args:
         chdir: "{{ dashboard_root }}"
         executable: /bin/bash

@@ -32,7 +32,7 @@ class AuthServiceProvider extends ServiceProvider
         });
 
         Gate::define('viewWebSocketsDashboard', function ($user) {
-            return true;
+            return $user->isRole('god');
         });
 
         if (! $this->app->routesAreCached()) {

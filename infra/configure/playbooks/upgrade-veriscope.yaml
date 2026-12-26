@@ -25,6 +25,7 @@
         remote_src: true
         owner: veris
         group: veris
+        mode: '0600' # they hold the signing key and passwords
         force: true
       with_items:
         - { src: "{{ dashboard_config_path }}",

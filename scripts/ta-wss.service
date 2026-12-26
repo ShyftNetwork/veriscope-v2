@@ -7,8 +7,12 @@ User=shyft
 Group=www-data
 UMask=0002
 WorkingDirectory=/opt/veriscope/veriscope_ta_dashboard/
-ExecStart=/usr/bin/php artisan websockets:serve
+# Browsers reach it through nginx
+ExecStart=/usr/bin/php artisan websockets:serve --host=127.0.0.1
 Restart=on-failure
+# Keep trying: with the default pause systemd gives up after 5 quick failures, for
+# example while the database is still starting after a reboot
+RestartSec=5
 LimitNOFILE=1000000
 
 [Install]
