@@ -313,7 +313,7 @@ load_import() {
     run_migrations || return 1
     # Copies of private keys that the old version kept in the database. The old server
     # still has them; keys that are not in the node .env are listed and kept.
-    (set -o pipefail; docker compose -f "$COMPOSE_FILE" exec -T app php artisan keys:purge --force | tee "$work/purge.log") || return 1
+    (set -o pipefail; remove_spare_keys | tee "$work/purge.log") || return 1
     clear_cache || return 1
 }
 
@@ -411,8 +411,8 @@ import_server() {
     echo ""
     if [ "$status" = 0 ]; then echo_info "The import worked and every check passed."
     else echo_warn "Everything is loaded, but look at the warnings above before you switch."; fi
-    if grep -q '^KEEP' "$work/purge.log"; then
-        echo_warn "Some private keys are still in the database (KEEP above). See step 3 of UPGRADE.md."
+    if grep -q '^KEEP *trust_anchors ' "$work/purge.log"; then
+        echo_warn "The database holds trust anchor keys that your node does not use (KEEP above). See step 3 of UPGRADE.md."
     fi
     echo "Next:"
     echo "  1. Log in to the new server and check your trust anchor account"

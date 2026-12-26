@@ -118,6 +118,7 @@ upgrade_services() {
     start_services || return 1
     wait_for_app_ready 120 || return 1
     run_migrations || return 1
+    remove_spare_keys || echo_warn "That did not work. The upgrade continues; see step 3 of UPGRADE.md."
     clear_cache || return 1
     echo_info "Upgrade completed"
 }

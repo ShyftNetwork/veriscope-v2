@@ -415,6 +415,13 @@ run_migrations() {
     echo_info "Migrations completed"
 }
 
+# Erase copies of the node's own key that old versions kept in the database, published test
+# keys and empty values. Any other key stays and is listed as KEEP.
+remove_spare_keys() {
+    echo_info "Removing spare copies of the node's key from the database..."
+    docker compose -f "$COMPOSE_FILE" exec -T app php artisan keys:purge --force
+}
+
 # Seed database
 # Populates database with initial data
 # Returns: 0 on success, 1 on failure

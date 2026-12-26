@@ -150,7 +150,7 @@ run_guide_action() {
         import) import_server "${GUIDE_ARGS[@]}" ;;
         upgrade)
             upgrade_services
-            echo_info "Now continue with step 3 of UPGRADE.md: stored private keys, secrets and old logs"
+            echo_info "Now continue with step 3 of UPGRADE.md: kept keys, secrets and old logs"
             ;;
         export) "$PROJECT_ROOT/scripts/migrate-export.sh" export --dir "$PROJECT_ROOT" --out "$HOME" ;;
         *) menu ;;

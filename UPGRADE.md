@@ -4,8 +4,9 @@
 
 This release fixes serious security problems. Every operator should install it.
 
-It also **removes copies of private keys from the dashboard database**. Nothing uses them:
-the TA node signs with `TRUST_ANCHOR_PK` from its own `.env`. All other data stays.
+It also **removes spare copies of your node's private key from the dashboard database**. Nothing
+uses them: the TA node signs with `TRUST_ANCHOR_PK` from its own `.env`. User keys and all other
+data stay.
 
 Choose one way:
 
@@ -62,9 +63,9 @@ from any kind of install into a new Docker install. Passwords, 2FA and API token
    ./docker-scripts/setup-docker.sh import veriscope-export-<date>.enc
    ```
 
-   This also removes the stored private keys and sets a new webhook secret. If it fails, fix the
+   This also removes spare copies of your node's key and sets a new webhook secret. If it fails, fix the
    problem and run it again. If it lists keys as `KEEP`, see
-   [step 3](#3-remove-the-stored-private-keys).
+   [step 3](#3-check-the-keys-that-were-kept).
 
 5. **Switch.** Log in on the new server and check your trust anchor account. To open it before
    the DNS changes, add its address and your host name to the `hosts` file of your computer.
@@ -82,7 +83,7 @@ The export leaves out the chain data, and the log files, which can contain priva
 
 ## Upgrade in place
 
-> **Until step 3 is finished, do not:**
+> **Until step 2 is finished, do not:**
 >
 > - run a setup or install option from the **old** scripts
 > - run `php artisan encrypt:generate`, or any "regenerate encrypt secret" option
@@ -176,6 +177,7 @@ sudo -u $RUN_AS composer install --no-dev
 sudo -u $RUN_AS npm ci --legacy-peer-deps
 sudo -u $RUN_AS npm run prod
 sudo -u $RUN_AS php artisan migrate --force
+sudo -u $RUN_AS php artisan keys:purge --force    # spare copies of the node's key
 sudo -u $RUN_AS php artisan optimize:clear
 
 # File permissions, and services that start again by themselves
@@ -218,40 +220,35 @@ It names the files you changed, often `static-nodes.json`. For each of them: cop
 another folder, run `git checkout -- <file>`, and pull again. Do not use `git stash` or
 `git reset --hard`: they also undo your changes to the tracked `.env` files.
 
-### 3. Remove the stored private keys
+### 3. Check the keys that were kept
 
-In Docker, put `docker compose exec app` in front of each command. On bare metal and Ansible,
-run them in `/opt/veriscope/veriscope_ta_dashboard` as the service user.
+Step 2 already erased what is safe to lose: spare copies of your node's key, published test keys
+and empty values. It lists every other stored key as `KEEP` and leaves it in the database.
 
-**Look first.** This changes nothing and never prints a key:
+- **`user or wallet key`:** nothing to do. These keys stay in the database. They may be the only
+  copy, and old KYC data cannot be read without them.
+- **`NOT in the TA node .env`** or **`cannot be decrypted`:** an old trust anchor key that your node
+  does not use. It also stays until you decide.
+- **No `KEEP` lines:** you are done.
+
+To see the list again, run this. It changes nothing and never prints a key. In Docker, put
+`docker compose exec app` in front. On bare metal and Ansible, run it in
+`/opt/veriscope/veriscope_ta_dashboard` as the service user.
 
 ```bash
 php artisan keys:purge
 ```
 
-- `erase` means it is safe to remove: a spare copy of your live key, a published test key, or
-  an empty value.
-- `KEEP` means this may be the only copy: an old trust anchor key, a user or wallet key, or one
-  that cannot be decrypted.
-- `No TRUST_ANCHOR_PK found` means the command could not read the TA node's `.env`. Run it as a
-  user that can, or add `--node-env=/path/to/.env`.
+If it says `No TRUST_ANCHOR_PK found`, it could not read the TA node's `.env`. Run
+`php artisan keys:purge --force` as a user that can, or add `--node-env=/path/to/.env`.
 
-**Then erase.** This cannot be undone:
+**Optional: erase kept keys.** This cannot be undone. Only do it if you saved the keys somewhere
+else, or are sure that nobody needs them:
 
 ```bash
-php artisan keys:purge --force
-```
-
-**If any keys were kept**, decide whether you still need them. An old user key may be needed to
-decrypt old KYC data, and a wallet key may control funds. Keep the backup from step 1 offline
-for as long as you need them, then erase the rest:
-
-```bash
-php artisan keys:purge --force --unmatched    # trust anchor keys not in the node's .env
+php artisan keys:purge --force --unmatched    # old trust anchor keys
 php artisan keys:purge --force --user-keys    # user and wallet keys
 ```
-
-You are done when all three tables report `key columns removed`.
 
 ### 4. Close the internal ports (bare metal and Ansible)
 
@@ -344,10 +341,11 @@ save a copy of the logs offline as evidence first. Then delete:
 - systemd logs on bare metal, or container logs in Docker
 - saved output of earlier Ansible runs, including CI job logs
 - copies in any log service you forward these to
-- database backups made before step 3, or keep them encrypted and offline. In Docker they are in
+- database backups made before the upgrade, or keep them encrypted and offline. In Docker they are in
   `docker-scripts/backups/` and `backups/postgres12-migration-*.sql`
 
-**Restoring an old backup brings the keys back.** Repeat step 3 after any restore.
+**Restoring an old backup brings the keys back.** Run
+`php artisan keys:purge --force` after any restore.
 
 In Docker, once step 7 passes and you no longer need to go back, also delete the old images, any
 copies you pushed to a registry, and the old PostgreSQL 12 volume. Do not remove the volume ending in `postgres17_data`:
@@ -372,8 +370,8 @@ docker volume rm <project>_postgres_data
    curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8080/ta-get-balance?user_id=1&account=noSelect'
    ```
 
-2. Run `php artisan keys:purge` again, as in step 3. It should list no keys and print
-   `would erase 0` for all three tables.
+2. Run `php artisan keys:purge` as in step 3. It should print `would erase 0` for all three
+   tables.
 3. Log in, enter your 2FA code, and check that your trust anchor account shows its balance.
 
 ## What behaves differently

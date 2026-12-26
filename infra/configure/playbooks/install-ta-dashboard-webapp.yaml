@@ -205,6 +205,22 @@
         executable: /bin/bash
       when: operation in ['install', 'update']
 
+    # Copies of the node's own key that old versions kept in the database. Any other key
+    # stays and is listed as KEEP. The output never contains a key.
+    - name: Remove spare copies of the node's key from the database - Install TA Dashboard app
+      ansible.builtin.command:
+        cmd: php artisan keys:purge --force
+        chdir: "{{ dashboard_root }}"
+      register: spare_keys
+      changed_when: true
+      ignore_errors: true
+      when: operation == 'update'
+
+    - name: Show which keys were erased or kept - Install TA Dashboard app
+      ansible.builtin.debug:
+        msg: "{{ (spare_keys.stdout_lines | default([])) + (spare_keys.stderr_lines | default([])) }}"
+      when: operation == 'update'
+
     # # ONLY ONCE. SHOULD not run on update
     # su $SERVICE_USER -c "php artisan db:seed"
     # su $SERVICE_USER -c "php artisan key:generate"

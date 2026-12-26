@@ -55,7 +55,7 @@ class PurgePrivateKeys extends Command
             $this->warn('No TRUST_ANCHOR_PK found in the TA node .env, so no trust anchor key can be matched.');
         }
 
-        $kept = 0;
+        $kept = ['anchor' => 0, 'user' => 0];
 
         foreach (StoredPrivateKeys::TABLES as $table) {
             $erase = [];
@@ -65,7 +65,11 @@ class PurgePrivateKeys extends Command
                 $address = $row->account_address ?? $row->address ?? '';
                 $this->line(sprintf('%s  %s #%d %s: %s', $ok ? 'erase' : 'KEEP ', $table, $row->id, $address, $reason));
 
-                $ok ? $erase[] = $row->id : $kept++;
+                if ($ok) {
+                    $erase[] = $row->id;
+                } else {
+                    $kept[$table === 'trust_anchors' ? 'anchor' : 'user']++;
+                }
             }
 
             if ($this->option('force')) {
@@ -81,8 +85,12 @@ class PurgePrivateKeys extends Command
             $this->warn('Dry run, nothing was changed. Back up the TA node .env offline, then run again with --force.');
         }
 
-        if ($kept > 0) {
-            $this->warn("$kept key(s) kept. Save any that are still needed, then use --unmatched or --user-keys.");
+        if ($kept['user'] > 0) {
+            $this->info("{$kept['user']} user or wallet key(s) stay in the database. There is nothing to do.");
+        }
+
+        if ($kept['anchor'] > 0) {
+            $this->warn("{$kept['anchor']} trust anchor key(s) kept that the TA node does not use. See step 3 of UPGRADE.md.");
         }
 
         return self::SUCCESS;
@@ -101,7 +109,7 @@ class PurgePrivateKeys extends Command
         }
 
         if ($table !== 'trust_anchors') {
-            return [(bool) $this->option('user-keys'), 'user or wallet key, may be the only copy'];
+            return [(bool) $this->option('user-keys'), 'user or wallet key, stays in the database'];
         }
 
         if (in_array(null, $keys, true)) {
