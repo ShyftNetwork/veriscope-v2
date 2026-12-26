@@ -68,9 +68,6 @@ if(config('shyft.onboarding')) {
 
         Route::group(['prefix' => 'auth'], function(){
             Route::get('welcome', function () { return view('auth.welcome'); })->name('welcome');
-            // KYC wizard
-            Route::get('kyc', 'Auth\OnboardController@kyc')->name('kyc');
-
             Route::get('attestations', 'Auth\AttestationController@attestations')->name('attestations');
 
             Route::get('attestations/manage-organization', 'Auth\AttestationController@manage_organization')->name('manage-organization');

@@ -89,19 +89,4 @@ class OnboardController extends Controller
       return redirect()->route('settings');
     }
 
-    /**
-     * Collect additional data and build job in the state machine for 4stop verification
-     *
-     * @return \Illuminate\Http\Response
-     */
-
-
-    public function kyc()
-    {
-        if(Auth::user()->isMember()) {
-            return redirect()->route('shyft-id');
-        }
-        return response()->view('.auth.kyc');
-    }
-
 }

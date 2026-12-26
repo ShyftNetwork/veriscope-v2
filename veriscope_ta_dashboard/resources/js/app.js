@@ -8,11 +8,6 @@
 require('./bootstrap');
 
 /**
- * Require the main contracts Vue application logic
- */
-require('./kycflow');
-
-/**
  * Require the main attestations Vue application logic
  */
 require('./attestationsflow');
