@@ -360,6 +360,8 @@ perform_full_install() {
     if ! stop_services; then
         echo_warn "Failed to stop services cleanly - continuing..."
     fi
+    # Docker does not delete a volume while a container has it, not even a stopped one
+    docker compose -f "$COMPOSE_FILE" --profile production down || abort_install "Failed to remove the old containers"
 
     project_name=$(get_project_name)
     if [ -z "$project_name" ]; then

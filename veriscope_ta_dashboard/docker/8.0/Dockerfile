@@ -79,7 +79,9 @@ COPY --chown=serviceuser:$WWWGROUP ./veriscope_ta_node /var/www/veriscope_ta_nod
 RUN cd /var/www/html && composer install --no-dev --optimize-autoloader --no-interaction
 
 # Install NPM dependencies and build frontend assets
-# The MIX_ values in .env go into the page scripts; the file itself is not kept
+# The MIX_ values in .env go into the page scripts; the file itself is not kept.
+# Docker does not notice a changed secret, so build_images passes a checksum of these values.
+ARG PAGE_SETTINGS=none
 RUN --mount=type=secret,id=dashboard_env,target=/var/www/html/.env cd /var/www/html && npm install --legacy-peer-deps && npm run prod
 
 # Create Laravel writable directories if they don't exist

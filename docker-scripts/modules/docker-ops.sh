@@ -28,6 +28,9 @@ build_images() {
     # - If nothing changed in your code: instant (uses cache)
     # - If only app code changed: only rebuilds from that layer onwards
     # - If dependencies changed: rebuilds from dependency layer onwards
+    # The websocket key and ports are part of the page scripts. When they change, build those again.
+    PAGE_SETTINGS=$(grep -E '^(MIX_[A-Z_]*|PUSHER_APP_KEY|PUSHER_APP_CLUSTER)=' veriscope_ta_dashboard/.env 2>/dev/null | cksum | tr ' ' '-')
+    export PAGE_SETTINGS
     if ! docker compose -f "$COMPOSE_FILE" build --pull; then
         echo_error "Failed to build Docker images"
         return 1

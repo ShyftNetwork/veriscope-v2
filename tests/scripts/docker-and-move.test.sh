@@ -161,6 +161,17 @@ repeat_install() {
     # The keys must never go without the data they belong to, or the other way round
     local list v; list=$(sed -n 's/^readonly RESETTABLE_VOLUMES="\(.*\)"/\1/p' "$REPO/docker-scripts/setup-docker.sh")
     for v in app_data postgres_data postgres17_data; do has " $list " " $v "; done
+    # Docker keeps volumes of stopped containers, so the containers go first
+    local step; step=$(sed -n '/^perform_full_install()/,/^}/p' "$REPO/docker-scripts/setup-docker.sh" | grep -nE '^ *docker compose .* down |^ *remove_data_volumes ')
+    has "$(head -1 <<< "$step")" " down "; has "$(tail -1 <<< "$step")" remove_data_volumes
+}
+
+page_settings() {
+    load_docker_scripts
+    mkdir veriscope_ta_dashboard; docker() { echo "$PAGE_SETTINGS" >> "$DIR_TEST/settings"; }
+    for key in a a b; do echo "PUSHER_APP_KEY=$key" > veriscope_ta_dashboard/.env; build_images > /dev/null || die "failed"; done
+    equal "$(uniq settings | wc -l | tr -d ' ')" 2 "different checksums for the keys a, a, b"
+    has "$(cat "$REPO/docker-compose.yml")" 'PAGE_SETTINGS: ${PAGE_SETTINGS:-none}'
 }
 
 restore() {
@@ -200,6 +211,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     scenario "Given an export that fails, when it stops, then the old server runs again" export_fails
     scenario "Given a short passphrase, when exporting, then the server is not touched" export_short_passphrase
     scenario "Given an install, when a new install is started, then nothing is deleted without the full answer" repeat_install
+    scenario "Given a changed websocket key, when images are built, then the page scripts are built again" page_settings
     scenario "Given a backup, when it is restored, then it replaces the data or reports the error" restore
     finish
 fi

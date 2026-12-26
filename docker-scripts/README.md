@@ -36,7 +36,7 @@ docker-scripts/
 
 - Application code is **copied into Docker images** at build time
 - Host filesystem remains **completely clean** - no modifications by containers
-- Configuration files (`.env`) are read via env_file directive
+- Configuration files (`.env`) stay on the host and are mounted into the containers; they are not in the images
 - Network-specific artifacts are stored in **Docker volume** (not visible on host)
 - All writable data persisted in named volumes (postgres_data, redis_data, nethermind_data, artifacts, app_data)
 
@@ -145,7 +145,7 @@ This is the **primary orchestrator** that automatically loads all modules from `
 - `refresh-static-nodes` - Refresh static nodes from ethstats
 - `regenerate-webhook-secret` - Regenerate webhook shared secret
 - `update-chainspec` - Update chainspec from remote URL
-- `full-install` - Full installation (all of the above)
+- `full-install` - Full installation (all of the above). If there is an install already, it asks before it deletes anything
 
 **Laravel Maintenance:**
 - `migrate` - Run Laravel migrations
@@ -163,7 +163,7 @@ This is the **primary orchestrator** that automatically loads all modules from `
 - `create-admin` - Create admin user
 - `health` - Run health check
 - `backup` - Backup database
-- `restore <file>` - Restore database
+- `restore <file>` - Restore database. Replaces all data; the dashboard and TA node stop while it runs
 
 **Examples:**
 ```bash
@@ -901,24 +901,14 @@ Let's Encrypt certificates expire after 90 days. Renew them before expiry:
 
 **What it does (Production):**
 - Ensures nginx container is running (for webroot challenge)
-- Runs `certbot renew` via Docker container
+- Runs `certbot renew --webroot` via Docker container
 - Reloads nginx configuration to pick up new certificates
 - No service downtime during renewal
 
 **Automatic Renewal (Production):**
 
-For production deployments, enable auto-renewal by uncommenting the certbot entrypoint in your production docker compose file:
+The scripts start the `certbot` container when there is a certificate. It checks twice a day. If you start the services yourself, start it with:
 
-```yaml
-certbot:
-  image: certbot/certbot:latest
-  volumes:
-    - certbot_conf:/etc/letsencrypt
-    - certbot_www:/var/www/certbot
-  entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
-```
-
-Or use the production profile:
 ```bash
 docker compose --profile production up -d certbot
 ```
@@ -926,10 +916,10 @@ docker compose --profile production up -d certbot
 **Manual renewal check:**
 ```bash
 # Check certificate expiration (via Docker)
-docker compose -f docker-compose.yml run --rm certbot certificates
+docker compose -f docker-compose.yml run --rm --entrypoint certbot certbot certificates
 
 # Test renewal without actually renewing
-docker compose -f docker-compose.yml run --rm certbot renew --dry-run
+docker compose -f docker-compose.yml run --rm --entrypoint certbot certbot renew --webroot -w /var/www/certbot --dry-run
 ```
 
 #### Complete SSL/Nginx Workflow
@@ -975,7 +965,7 @@ curl -I https://node.example.com
 # - Check DNS: dig node.example.com
 # - Check port 80 is free: sudo netstat -tlnp | grep :80
 # - Check firewall: sudo ufw status
-# - Run Certbot manually: sudo certbot certonly --standalone -d node.example.com
+# - Try again: ./docker-scripts/setup-docker.sh obtain-ssl
 
 # Nginx won't start with SSL
 # - Check nginx config syntax: docker compose -f docker-compose.yml exec nginx nginx -t
@@ -989,10 +979,8 @@ curl -I https://node.example.com
 # - Verify network connectivity: docker compose -f docker-compose.yml exec nginx ping app
 
 # Certificate renewal failed
-# - Check if port 80 is free during renewal
-# - Manually stop nginx: docker compose -f docker-compose.yml stop nginx
-# - Run renewal: sudo certbot renew
-# - Restart nginx: docker compose -f docker-compose.yml --profile production up -d nginx
+# - Check that nginx runs and port 80 can be reached from the internet
+# - Try again: ./docker-scripts/setup-docker.sh renew-ssl
 ```
 
 ### Daily Operations
@@ -1120,7 +1108,7 @@ For issues or questions:
 1. Check service logs: `./docker-scripts/logs.sh <service>`
 2. Run health check: `./docker-scripts/setup-docker.sh health`
 3. Review container status: `docker compose -f docker-compose.yml ps`
-4. Consult [DOCKER.md](../DOCKER.md) for detailed Docker documentation
+4. For upgrades, see [UPGRADE.md](../UPGRADE.md)
 5. Check module-specific functions in `docker-scripts/modules/`
 
 ## License

@@ -71,7 +71,7 @@ check_certificate_expiry() {
     fi
 
     # Check certificate using certbot
-    local cert_info=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps certbot certificates 2>/dev/null | grep -A 10 "Certificate Name: $service_host")
+    local cert_info=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint certbot certbot certificates 2>/dev/null | grep -A 10 "Certificate Name: $service_host")
 
     if [ -z "$cert_info" ]; then
         echo_warn "⚠ No certificate found for $service_host"
@@ -381,7 +381,7 @@ setup_auto_renewal() {
     echo ""
     echo_info "Manual Operations:"
     echo_info "  - Force renewal: docker compose run --rm certbot renew --force-renewal"
-    echo_info "  - Check expiry: docker compose run --rm certbot certificates"
+    echo_info "  - Check expiry: docker compose run --rm --entrypoint certbot certbot certificates"
     echo_info "  - Stop auto-renewal: docker compose stop certbot"
     echo ""
 }

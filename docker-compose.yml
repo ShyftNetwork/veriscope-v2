@@ -64,6 +64,7 @@ services:
       dockerfile: ./veriscope_ta_dashboard/docker/8.0/Dockerfile
       args:
         WWWGROUP: 1000
+        PAGE_SETTINGS: ${PAGE_SETTINGS:-none}
       # Only read while the page scripts are built. Not stored in the image.
       secrets:
         - dashboard_env

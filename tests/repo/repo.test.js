@@ -168,7 +168,8 @@ describe('Given a server that restarts or is upgraded', () => {
     }
   });
 
-  it('when large files are uploaded to an Ansible server, then nginx and PHP accept them', () => {
+  it('when large files are uploaded, then nginx and PHP accept them', () => {
+    assert.match(read('veriscope_ta_dashboard/docker/8.0/php.ini'), /post_max_size = 128M\nupload_max_filesize = 128M/);
     assert.match(read('infra/configure/playbooks/templates/ta-dashboard.conf.j2'), /client_max_body_size 128M;/);
     assert.match(read('infra/configure/playbooks/setup-nginx.yaml'), /upload_max_filesize = 128M/);
   });

@@ -180,7 +180,7 @@ PHP must be 8.4.27 or later and Node.js 22.23.4 or later. If not, stop here.
 RUN_AS=serviceuser
 (
 set -e
-systemctl stop ta ta-wss ta-schedule horizon ta-node-1
+systemctl stop ta ta-wss ta-schedule horizon ta-node-1 || true
 
 cd /opt/veriscope/veriscope_ta_node
 sudo -u $RUN_AS npm ci --legacy-peer-deps
