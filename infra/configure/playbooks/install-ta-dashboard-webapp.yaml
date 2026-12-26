@@ -52,6 +52,34 @@
         fail_msg: Required inputs not provided. Please provide required values and try again.
       when: operation == 'install'
 
+    # Files made by the website must stay writable for the services, like the log and cache.
+    # Before the permissions below, so those also repair files made earlier.
+    - name: Create the php-fpm settings dir - Install TA Dashboard app
+      ansible.builtin.file:
+        path: /etc/systemd/system/php8.4-fpm.service.d
+        state: directory
+        mode: "0755"
+      become: true
+      when: operation in ['install', 'update']
+
+    - name: Let the services write to files made by the website - Install TA Dashboard app
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/php8.4-fpm.service.d/umask.conf
+        content: |
+          [Service]
+          UMask=0002
+        mode: "0644"
+      become: true
+      when: operation in ['install', 'update']
+
+    - name: Restart php-fpm with these settings - Install TA Dashboard app
+      ansible.builtin.systemd:
+        name: php8.4-fpm
+        daemon_reload: true
+        state: restarted
+      become: true
+      when: operation in ['install', 'update']
+
     # pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard
     # chown -R $SERVICE_USER .
     - name: Change veriscope_ta_dashboard dir owner
@@ -207,6 +235,17 @@
         regexp: 'websockets:serve *$'
         replace: 'websockets:serve --host=127.0.0.1'
       become: true
+      when: operation == 'update'
+
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    - name: Let services keep trying to start - Install TA Dashboard app
+      ansible.builtin.lineinfile:
+        path: "/etc/systemd/system/{{ item }}.service"
+        regexp: '^RestartSec='
+        insertafter: '^Restart='
+        line: RestartSec=5
+      become: true
+      with_items: [ta-wss, horizon]
       when: operation == 'update'
 
     # systemctl daemon-reload

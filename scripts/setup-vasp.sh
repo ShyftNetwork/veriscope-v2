@@ -148,6 +148,9 @@ function install_redis_bloom {
 
 	 cd RedisBloom/RedisBloom-2.4.5 && make | tee /tmp/buildresult
 	 export MODULE=`tail -n1 /tmp/buildresult | awk '{print $2}' | sed 's/\.\.\.//'`
+	 # Ubuntu 24.04 lets Redis load code only from system folders, not from /opt
+	 install -D -m 0755 "$MODULE" /usr/lib/redis/modules/redisbloom.so
+	 MODULE=/usr/lib/redis/modules/redisbloom.so
 	 grep -v redisbloom /etc/redis/redis.conf >/tmp/redis.conf
 	 echo "loadmodule $MODULE" | sudo tee --append /tmp/redis.conf
 	 mv /tmp/redis.conf /etc/redis/redis.conf
@@ -251,7 +254,8 @@ function refresh_dependencies() {
     libharfbuzz-dev libfribidi-dev libxcb1-dev
   git config --global url."https://github.com/".insteadOf git@github.com:
 	git config --global url."https://".insteadOf git://
-	pg_ctlcluster 12 main start
+	# Any version: the number differs between Ubuntu releases
+	systemctl start postgresql
 	if ! command -v wscat; then
 		npm install -g wscat
 	fi
@@ -487,6 +491,9 @@ function install_or_update_nodejs {
 		systemctl daemon-reload
 		systemctl enable ta-node-1
 	fi
+	# Older installs: without a pause systemd gives up after 5 quick failures
+	grep -q '^RestartSec=' /etc/systemd/system/ta-node-1.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-node-1.service
+	systemctl daemon-reload
 
 	systemctl restart ta-node-1
 
@@ -528,6 +535,13 @@ function install_or_update_laravel {
 		su $SERVICE_USER -c "php artisan passportenv:link"
 	fi
 
+	# Files made by the website must stay writable for the services, like the log and cache.
+	# Before the permissions below, so those also repair files made earlier.
+	mkdir -p /etc/systemd/system/php8.4-fpm.service.d
+	printf '[Service]\nUMask=0002\n' >/etc/systemd/system/php8.4-fpm.service.d/umask.conf
+	systemctl daemon-reload
+	systemctl restart php8.4-fpm
+
 	chgrp -R www-data ./
 	chmod -R 0770 ./storage
 	chmod -R g+s ./
@@ -549,6 +563,8 @@ function install_or_update_laravel {
 	fi
 	# Older installs listened on all addresses. Browsers reach it through nginx.
 	sed -i 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
+	# Older installs: without a pause systemd gives up after 5 quick failures
+	grep -q '^RestartSec=' /etc/systemd/system/ta-wss.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-wss.service
 
 
 	systemctl daemon-reload
@@ -581,9 +597,13 @@ function refresh_static_nodes() {
 	echo "Refreshing static nodes from ethstats..."
 
 	DEST=/opt/nm/static-nodes.json
-	echo '[' >$DEST
-	wscat -x '{"emit":["ready"]}' --connect $ETHSTATS_GET_ENODES | grep enode | jq '.emit[1].nodes' | grep  -oP '"enode://.*?"'   | sed '$!s/$/,/' | tee -a $DEST
-	echo ']' >>$DEST
+	NODES=$(wscat -x '{"emit":["ready"]}' --connect $ETHSTATS_GET_ENODES | grep enode | jq '.emit[1].nodes' | grep  -oP '"enode://.*?"' | sed '$!s/$/,/') || true
+	if [ -n "$NODES" ]; then
+		printf '[\n%s\n]\n' "$NODES" >$DEST
+	else
+		# Peer discovery is off, so an empty list would leave this node without peers
+		echo "No static nodes retrieved, keeping the existing list"
+	fi
 	cat $DEST
 
 	echo
@@ -597,8 +617,8 @@ function refresh_static_nodes() {
 		echo "Nethermind did not answer; its ethstats contact is unchanged"
 	fi
 
-	rm /opt/nm/nethermind_db/vasp/discoveryNodes/SimpleFileDb.db
-	rm /opt/nm/nethermind_db/vasp/peers/SimpleFileDb.db
+	rm -f /opt/nm/nethermind_db/vasp/discoveryNodes/SimpleFileDb.db
+	rm -f /opt/nm/nethermind_db/vasp/peers/SimpleFileDb.db
 	systemctl restart nethermind
 }
 
@@ -640,6 +660,8 @@ function install_horizon() {
 		cp scripts/horizon.service /etc/systemd/system/
 		sed -i "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/horizon.service
 	fi
+	# Older installs: without a pause systemd gives up after 5 quick failures
+	grep -q '^RestartSec=' /etc/systemd/system/horizon.service || sed -i 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/horizon.service
 
 	popd >/dev/null
 

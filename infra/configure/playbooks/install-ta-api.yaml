@@ -111,11 +111,22 @@
         - ta-node-1
       when: operation == 'install'
 
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    - name: Let services keep trying to start - Install TA API
+      ansible.builtin.lineinfile:
+        path: "/etc/systemd/system/{{ item }}.service"
+        regexp: '^RestartSec='
+        insertafter: '^Restart='
+        line: RestartSec=5
+      become: true
+      with_items: [ta-node-1]
+      when: operation == 'update'
+
     - name: Force systemd to reload configs - Install TA API
       ansible.builtin.systemd:
         daemon_reload: yes
       become: true
-      when: operation == 'install'
+      when: operation in ['install', 'update']
 
     # systemd refuses to start a service that crashed several times, for example while its
     # packages were missing during a reinstall

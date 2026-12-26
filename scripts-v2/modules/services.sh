@@ -26,6 +26,9 @@ install_or_update_nodejs() {
         systemctl daemon-reload
         systemctl enable ta-node-1
     fi
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    grep -q '^RestartSec=' /etc/systemd/system/ta-node-1.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-node-1.service
+    systemctl daemon-reload
 
     systemctl restart ta-node-1
 
@@ -76,6 +79,13 @@ full_laravel_setup() {
         su $SERVICE_USER -c "php artisan passportenv:link"
     fi
 
+    # Files made by the website must stay writable for the services, like the log and cache.
+    # Before the permissions below, so those also repair files made earlier.
+    mkdir -p /etc/systemd/system/php8.4-fpm.service.d
+    printf '[Service]\nUMask=0002\n' >/etc/systemd/system/php8.4-fpm.service.d/umask.conf
+    systemctl daemon-reload
+    systemctl restart php8.4-fpm
+
     chgrp -R www-data ./
     chmod -R 0770 ./storage
     chmod -R g+s ./
@@ -97,6 +107,8 @@ full_laravel_setup() {
     fi
     # Older installs listened on all addresses. Browsers reach it through nginx.
     portable_sed 's/websockets:serve *$/websockets:serve --host=127.0.0.1/' /etc/systemd/system/ta-wss.service
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    grep -q '^RestartSec=' /etc/systemd/system/ta-wss.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/ta-wss.service
 
     systemctl daemon-reload
 
@@ -190,6 +202,8 @@ install_horizon() {
         cp scripts-v2/horizon.service /etc/systemd/system/
         portable_sed "s/User=.*/User=$SERVICE_USER/g" /etc/systemd/system/horizon.service
     fi
+    # Older installs: without a pause systemd gives up after 5 quick failures
+    grep -q '^RestartSec=' /etc/systemd/system/horizon.service || portable_sed 's/^Restart=on-failure$/&\nRestartSec=5/' /etc/systemd/system/horizon.service
 
     systemctl daemon-reload
     systemctl enable horizon

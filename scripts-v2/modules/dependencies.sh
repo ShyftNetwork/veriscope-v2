@@ -51,7 +51,8 @@ refresh_dependencies() {
 	git config --global url."https://github.com/".insteadOf git@github.com:
 	git config --global url."https://".insteadOf git://
 
-	pg_ctlcluster 12 main start || true
+	# Any version: the number differs between Ubuntu releases
+	systemctl start postgresql || true
 
 	if ! command -v wscat >/dev/null 2>&1; then
 		npm install -g wscat
