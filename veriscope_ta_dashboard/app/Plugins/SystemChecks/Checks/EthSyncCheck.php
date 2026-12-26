@@ -112,7 +112,7 @@ class EthSyncCheck implements Check
 
                 }
 
-                $result['message'] = $decodedValue;
+                $result['message'] = 'Eth-sync has not saved a block yet';
 
                 return $result;
             }
