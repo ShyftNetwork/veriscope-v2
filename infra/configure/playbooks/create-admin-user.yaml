@@ -16,15 +16,21 @@
         success_msg: Required inputs provided. Proceeding to create admin user for Trust Anchor Dashboard app.
         fail_msg: Required inputs not provided. Please provide required values and try again. Please note that values cannot be empty strings.
     
+    # This one was in the sample inventory, which is public
+    - name: Refuse the password of the old sample inventory
+      ansible.builtin.assert:
+        that: (ta_dashboard_admin_user['password'] | default('', true) | string | hash('sha256')) != '4575813f599ac690c50befbe1505ae4ad0f47f43d220da49a92606cc63c15c9a'
+        fail_msg: Remove the password of ta_dashboard_admin_user from your inventory. It is the published sample password.
+
     - name: Generate admin pwd if not given
       ansible.builtin.set_fact:
         admin_pwd: "{{ lookup('password', 'credentials/ta_dashboard_admin_pwd/' + inventory_hostname + ' length=20 chars=ascii_letters,digits') }}"
-      when: ta_dashboard_admin_user['password'] is not defined
+      when: not ta_dashboard_admin_user['password'] | default('', true)
 
     - name: Read admin pwd if given
       ansible.builtin.set_fact:
         admin_pwd: "{{ ta_dashboard_admin_user['password'] }}"
-      when: ta_dashboard_admin_user['password'] is defined
+      when: ta_dashboard_admin_user['password'] | default('', true) | length > 0
 
     # # ONLY ONCE. after lavarel install step
     # pushd >/dev/null $INSTALL_ROOT/veriscope_ta_dashboard

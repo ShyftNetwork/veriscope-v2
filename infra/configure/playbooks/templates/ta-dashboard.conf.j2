@@ -8,6 +8,7 @@ server {
     listen 443 ssl;
     server_name {{ veriscope_service_hostname }};
     root /opt/veriscope/veriscope_ta_dashboard/public;
+    client_max_body_size 128M; # bloom filters
 
     ssl_certificate     {{ certfile }};
     ssl_certificate_key {{ certkey }};

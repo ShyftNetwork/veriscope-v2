@@ -31,6 +31,7 @@
   gather_facts: true
   become: true
   vars:
+    # Always read these with "| bool": -e name=false is a text, and any text counts as true
     system_reboot: true
     apply_tcp_mitigation: true
     kernel_from_proposed: false
@@ -74,7 +75,7 @@
       ansible.builtin.set_fact:
         kernel_flavour: "{{ ansible_kernel | regex_replace('^.*-', '') }}"
         kernel_series_before: "{{ ansible_kernel | regex_replace('^(\\d+\\.\\d+)\\..*$', '\\1') }}"
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Resolve kernel meta package - Upgrade System
       ansible.builtin.set_fact:
@@ -83,7 +84,7 @@
              else ('linux-image-generic-hwe-' ~ ansible_distribution_version
                    if (kernel_flavour == 'generic' and ansible_distribution_release == 'jammy' and kernel_series_before != '5.15')
                    else 'linux-image-' ~ kernel_flavour) }}
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Enable -proposed pocket for kernel packages only - Upgrade System
       ansible.builtin.copy:
@@ -94,7 +95,7 @@
           # Pinned to priority 100 in /etc/apt/preferences.d/veriscope-proposed-kernel.
           # Remove both files once Ubuntu promotes the fixed kernel to -security.
           deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release }}-proposed main restricted
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Pin -proposed low so nothing else installs from it - Upgrade System
       ansible.builtin.copy:
@@ -104,7 +105,7 @@
           Package: *
           Pin: release a={{ ansible_distribution_release }}-proposed
           Pin-Priority: 100
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Install kernel from -proposed - Upgrade System
       register: proposed_outcome
@@ -120,12 +121,12 @@
         update_cache: true
       environment:
         DEBIAN_FRONTEND: noninteractive
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Print proposed kernel install result - Upgrade System
       ansible.builtin.debug:
         msg: "{{ kernel_meta_package }} from {{ ansible_distribution_release }}-proposed: {{ 'installed, reboot pending' if proposed_outcome.changed else 'already installed' }}"
-      when: kernel_from_proposed
+      when: kernel_from_proposed | bool
 
     - name: Apply CVE-2026-98432 sysctl mitigation - Upgrade System
       ansible.builtin.copy:
@@ -137,7 +138,7 @@
           # Managed by veriscope infra/configure/playbooks/upgrade-system.yaml
           net.mptcp.enabled = 0
           net.ipv4.tcp_migrate_req = 0
-      when: apply_tcp_mitigation
+      when: apply_tcp_mitigation | bool
       notify: reload sysctl
 
     - name: Flush handlers - Upgrade System
@@ -152,12 +153,12 @@
       ansible.builtin.reboot:
         reboot_timeout: 300
         msg: "Rebooting for kernel/security updates (veriscope upgrade-system)"
-      when: (reboot_required.stat.exists or (kernel_from_proposed and proposed_outcome.changed)) and system_reboot
+      when: (reboot_required.stat.exists or (kernel_from_proposed | bool and proposed_outcome.changed)) and system_reboot | bool
 
     - name: Skipping reboot - Upgrade System
       ansible.builtin.debug:
         msg: "Reboot is required but system_reboot=false. The old kernel {{ kernel_before }} is still running."
-      when: reboot_required.stat.exists and not system_reboot
+      when: reboot_required.stat.exists and not system_reboot | bool
 
     - name: Re-read running kernel - Upgrade System
       ansible.builtin.command: uname -r
@@ -176,15 +177,15 @@
         success_msg: "Kernel {{ kernel_after }} is at or above {{ kernel_series }}.0-{{ kernel_min_abi[kernel_series] }} (CVE-2026-46300 fixed)"
         fail_msg: "Kernel {{ kernel_after }} is below {{ kernel_series }}.0-{{ kernel_min_abi[kernel_series] }}; CVE-2026-46300 (Fragnesia) is NOT fixed. {{ 'Reboot the host.' if reboot_required.stat.exists else 'Check that the updated kernel is installed.' }}"
       when: kernel_series in kernel_min_abi
-      ignore_errors: "{{ not system_reboot }}"
+      ignore_errors: "{{ not system_reboot | bool }}"
 
     - name: Check running kernel for the CVE-2026-98432 fix - Upgrade System
       ansible.builtin.assert:
         that: kernel_abi | int >= kernel_tcp_fix_abi[kernel_series] | int
         success_msg: "Kernel {{ kernel_after }} is at or above {{ kernel_series }}.0-{{ kernel_tcp_fix_abi[kernel_series] }} (CVE-2026-98432 fixed)"
-        fail_msg: "Kernel {{ kernel_after }} is below {{ kernel_series }}.0-{{ kernel_tcp_fix_abi[kernel_series] }}; CVE-2026-98432 (TCP UAF) is NOT fixed. {{ 'Re-run with -e kernel_from_proposed=true to install the fixed kernel from -proposed, or wait for Ubuntu to promote it.' if not kernel_from_proposed else 'The -proposed kernel did not become the running kernel; check apt output and /boot.' }}"
+        fail_msg: "Kernel {{ kernel_after }} is below {{ kernel_series }}.0-{{ kernel_tcp_fix_abi[kernel_series] }}; CVE-2026-98432 (TCP UAF) is NOT fixed. {{ 'Re-run with -e kernel_from_proposed=true to install the fixed kernel from -proposed, or wait for Ubuntu to promote it.' if not kernel_from_proposed | bool else 'The -proposed kernel did not become the running kernel; check apt output and /boot.' }}"
       when: kernel_series in kernel_tcp_fix_abi
-      ignore_errors: "{{ not (kernel_from_proposed and system_reboot) }}"
+      ignore_errors: "{{ not (kernel_from_proposed | bool and system_reboot | bool) }}"
 
     - name: Unknown kernel series - Upgrade System
       ansible.builtin.debug:
@@ -193,7 +194,7 @@
 
     - name: Print result - Upgrade System
       ansible.builtin.debug:
-        msg: "Kernel {{ kernel_before }} -> {{ kernel_after }}; packages {{ 'upgraded' if apt_outcome.changed else 'already current' }}; {{ 'rebooted' if ((reboot_required.stat.exists or (kernel_from_proposed and proposed_outcome.changed)) and system_reboot) else 'no reboot' }}"
+        msg: "Kernel {{ kernel_before }} -> {{ kernel_after }}; packages {{ 'upgraded' if apt_outcome.changed else 'already current' }}; {{ 'rebooted' if ((reboot_required.stat.exists or (kernel_from_proposed | bool and proposed_outcome.changed)) and system_reboot | bool) else 'no reboot' }}"
 
   handlers:
     - name: reload sysctl

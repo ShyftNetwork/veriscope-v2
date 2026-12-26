@@ -23,6 +23,20 @@
         owner: veris
         group: veris
       become: true
+    # Bloom filters are large files. nginx has the same limit.
+    - name: Allow large uploads in PHP - enable NGinx
+      ansible.builtin.copy:
+        dest: /etc/php/8.4/fpm/conf.d/99-veriscope-uploads.ini
+        content: |
+          post_max_size = 128M
+          upload_max_filesize = 128M
+        mode: '0644'
+      become: true
+    - name: Restart PHP - enable NGinx
+      ansible.builtin.service:
+        name: php8.4-fpm
+        state: restarted
+      become: true
     - name: Enable and restart nginx service - enable NGinx
       ansible.builtin.service:
         name: nginx
