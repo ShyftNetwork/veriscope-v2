@@ -178,17 +178,17 @@ class EthereumToolsUtils
 
         $signature->recoveryParam += (int) ($chainId ? ($chainId * 2 + 35) : 27);
 
-        $sig = $signature->r->toString(16).$signature->s->toString(16);
-
-        $message = "0x".$sig.dechex($signature->recoveryParam);
-
+        // toString drops leading zeros, but both values must keep their full length
+        $r = str_pad($signature->r->toString(16), 64, '0', STR_PAD_LEFT);
+        $s = str_pad($signature->s->toString(16), 64, '0', STR_PAD_LEFT);
+        $v = dechex($signature->recoveryParam);
 
         return [
           "hash" => "0x".$hash,
-          "sig" => "0x".$sig.dechex($signature->recoveryParam),
-          'r' => '0x'.mb_substr(mb_substr($message, 2),0, 64),
-          's' => '0x'.substr(mb_substr(mb_substr($message, 2),64, 128),0,-2),
-          'v' => '0x'.mb_substr(mb_substr($message, 2),128, 130),
+          "sig" => "0x".$r.$s.$v,
+          'r' => '0x'.$r,
+          's' => '0x'.$s,
+          'v' => '0x'.$v,
         ];
     }
 
