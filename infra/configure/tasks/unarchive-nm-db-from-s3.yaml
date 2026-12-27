@@ -48,6 +48,7 @@
   ansible.builtin.service:
     name: nethermind
     state: restarted
+    enabled: true # also start it after a reboot
   become: true
 
 - name: Delete nm archive file - unarchive nm db

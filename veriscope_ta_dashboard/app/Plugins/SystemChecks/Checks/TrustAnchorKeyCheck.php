@@ -53,8 +53,7 @@ class TrustAnchorKeyCheck implements Check
           for ($i = 0; $i < count($privateKeys); $i++) {
               $address = EthereumToolsUtils::privateKeyToAddress($privateKeys[$i]);
               if (strtolower($address) !== strtolower($trustAnchorAddresses[$i])) {
-                  $truncatedKey = substr($privateKeys[$i], 0, 6) . '...';
-                  $result['message'] = "Private key and trust anchor address do not match. Private key: {$truncatedKey}, Trust Anchor Address: {$trustAnchorAddresses[$i]} should be {$address}";
+                  $result['message'] = "Private key and trust anchor address do not match. Trust Anchor Address: {$trustAnchorAddresses[$i]} should be {$address}";
                   return $result;
               }
           }

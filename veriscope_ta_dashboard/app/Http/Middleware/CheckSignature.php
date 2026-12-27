@@ -15,7 +15,8 @@ class CheckSignature
 
       $signingSecret = config('shyft.webhook_client_secret');
 
-      if($webhook_token !==  $signingSecret){
+      // An unset secret must reject every request, not match a missing header
+      if(!is_string($signingSecret) || $signingSecret === '' || !hash_equals($signingSecret, (string) $webhook_token)){
         return abort(503);
       }
 

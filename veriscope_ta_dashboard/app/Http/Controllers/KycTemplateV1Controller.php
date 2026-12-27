@@ -8,11 +8,11 @@ use App\{Constant,KycTemplate,KycTemplateState,SmartContractAttestation, TrustAn
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
-use RichardStyles\EloquentEncryption\EloquentEncryption;
 use App\Transformers\{KycTemplateTransformer};
 use Spatie\WebhookServer\WebhookCall;
 use App\Support\EthereumToolsUtils;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Validation\ValidationException;
 
 
 class KycTemplateV1Controller extends Controller
@@ -31,7 +31,7 @@ class KycTemplateV1Controller extends Controller
     public function kyc_template_version()
     {
       $versionFile = json_decode(Storage::disk('local')->get('version.json'));
-      echo "Veriscope version for " . $_SERVER['SERVER_NAME'] . " is '" . "<span style='color:red;font-weight: bold;'>" . $versionFile->veriscopeVersion . "</span>" . "'";
+      echo "Veriscope version for " . e($_SERVER['SERVER_NAME']) . " is '" . "<span style='color:red;font-weight: bold;'>" . $versionFile->veriscopeVersion . "</span>" . "'";
     }
 
     public function kyc_template_v1_reply($eventType, $attestation_hash, $test, $ta_account)
@@ -72,7 +72,7 @@ class KycTemplateV1Controller extends Controller
 
             WebhookCall::create()
             ->url($url)
-            ->meta(['invokedMethod' => 'BE_DATA', 'hasState' => false])
+            ->meta(['counterparty' => true, 'invokedMethod' => 'BE_DATA', 'hasState' => false])
             ->payload([
               "eventType" => 'BE_DATA',
               "kycTemplate" => $kycTemplateJSON['data']
@@ -98,7 +98,7 @@ class KycTemplateV1Controller extends Controller
 
           WebhookCall::create()
           ->url($url)
-          ->meta(['invokedMethod' => 'OR_DATA', 'hasState' => false])
+          ->meta(['counterparty' => true, 'invokedMethod' => 'OR_DATA', 'hasState' => false])
           ->payload([
             "eventType" => 'OR_DATA',
             "kycTemplate" => $kycTemplateJSON['data']
@@ -134,7 +134,7 @@ class KycTemplateV1Controller extends Controller
 
           WebhookCall::create()
           ->url($url)
-          ->meta(['invokedMethod' => 'BE_KYC_UPDATE', 'hasState' => false])
+          ->meta(['counterparty' => true, 'invokedMethod' => 'BE_KYC_UPDATE', 'hasState' => false])
           ->payload([
             "eventType" => 'BE_KYC_UPDATE',
             "kycTemplate" => $kycTemplateJSON['data']
@@ -157,7 +157,7 @@ class KycTemplateV1Controller extends Controller
 
           WebhookCall::create()
           ->url($url)
-          ->meta(['invokedMethod' => 'OR_KYC_ACCEPTED', 'hasState' => false])
+          ->meta(['counterparty' => true, 'invokedMethod' => 'OR_KYC_ACCEPTED', 'hasState' => false])
           ->payload([
             "eventType" => 'OR_KYC_ACCEPTED',
             "kycStateMachine" => ["code" => $kycStateMachine],
@@ -178,7 +178,7 @@ class KycTemplateV1Controller extends Controller
           $kycTemplateJSON = fractal()->item($kt)->transformWith(new KycTemplateTransformer())->toArray();
           WebhookCall::create()
           ->url($url)
-          ->meta(['invokedMethod' => 'OR_KYC_UPDATE', 'hasState' => false])
+          ->meta(['counterparty' => true, 'invokedMethod' => 'OR_KYC_UPDATE', 'hasState' => false])
           ->payload([
             "eventType" => 'OR_KYC_UPDATE',
             "kycTemplate" => $kycTemplateJSON['data']
@@ -191,7 +191,7 @@ class KycTemplateV1Controller extends Controller
 
           WebhookCall::create()
           ->url($url)
-          ->meta(['invokedMethod' => 'BE_KYC_ACCEPTED', 'hasState' => false])
+          ->meta(['counterparty' => true, 'invokedMethod' => 'BE_KYC_ACCEPTED', 'hasState' => false])
           ->payload([
             "eventType" => 'BE_KYC_ACCEPTED',
             "kycStateMachine" => ["code" => $kycStateMachine ],
@@ -217,6 +217,8 @@ class KycTemplateV1Controller extends Controller
        $kycTemplateDecode = $request->get('kycTemplate','');
 
        $kycStateMachineDecode =  $request->get('kycStateMachine','');
+
+       $kt = null;
 
        try {
 
@@ -423,13 +425,13 @@ class KycTemplateV1Controller extends Controller
            ],400);
          }
          else {
+           // This endpoint is public: details go to the log, not the caller
+           report($throwable);
+
            return response()->json([
-             "trace" => $throwable->getTrace(),
-             "message" => $throwable->getMessage(),
-             "currentState" => $kt->status,
-             "beneficiary_ta_address" => $kt->beneficiary_ta_address,
-             "sender_ta_address" => $kt->sender_ta_address,
-             "currentWebhookState" => $kt->webhook_status
+             "message" => "Unable to process kyc template.",
+             "currentState" => $kt?->status,
+             "currentWebhookState" => $kt?->webhook_status
             ],400);
          }
 

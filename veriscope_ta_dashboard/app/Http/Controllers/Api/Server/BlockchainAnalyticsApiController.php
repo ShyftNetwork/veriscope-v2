@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\Log;
 use GuzzleHttp\Client;
 use App\Http\Requests\SetAttestationRequest;
 use App\{Country,BlockchainAnalyticsProvider, BlockchainAnalyticsSupportedNetworks, BlockchainAnalyticsAddress, Constant};
-use kornrunner\Ethereum\Address;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Psr7;
 use App\Http\Requests\{GetBAReportRequest};

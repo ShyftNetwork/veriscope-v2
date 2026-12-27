@@ -142,6 +142,7 @@ def parse_tf_output(tf_output):
         host_data = CommentedMap()
         host_data["ssh_priv_key_secret_name"] = instance_data["ssh_priv_key_secret_name"]
         host_data["owner"] = instance_data["tags"]["Owner"].lower()
+        host_data["private_ip"] = instance_data["private_ip"]
         host_data["trust_anchors"] = [{
             "private_key": "asdasdasdasdasd",
             "address": SQ('0x87348374hjhjhj'),

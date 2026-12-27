@@ -32,3 +32,19 @@ function cryptoLookup($key) {
     }
     return '';
 }
+
+if (! function_exists('websocket_secret')) {
+    /**
+     * Secret that authorises websocket subscriptions. The value shipped in the
+     * public .env template (or none at all) would let anyone subscribe to private
+     * channels, so those installs use a secret derived from their own APP_KEY.
+     */
+    function websocket_secret()
+    {
+        $secret = env('PUSHER_APP_SECRET');
+
+        return in_array($secret, [null, '', 'websocketkeysecret'], true)
+            ? hash_hmac('sha256', 'websocket-secret', (string) env('APP_KEY'))
+            : $secret;
+    }
+}

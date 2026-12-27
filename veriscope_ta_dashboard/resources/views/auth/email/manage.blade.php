@@ -20,6 +20,8 @@ settings
 
         {{ Form::simpleInput('email', 'confirm_email', 'Confirm E-Mail Address', old('confirm_email')) }}
 
+        {{ Form::simpleInput('password', 'current_password', 'Current Password', '') }}
+
         <button type="submit" class="btn btn--md mt-8 mb-6 md:mb-0">
             {{ __('Submit') }}
         </button>

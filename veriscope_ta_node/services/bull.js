@@ -46,16 +46,16 @@ var opts = {
   }
 };
 
-// Configure bull arena UI - version 2.8.3 format
+// Configure bull arena UI (bull-arena 4.x: each queue entry needs type: 'bull')
 const arenaConfig = Arena({
   Bull: Queue,
   queues: [
-    {name: "taSetAttestation", hostId: "main", redis: redisConfig},
-    {name: "taSetAttestationStatusCheck", hostId: "main", redis: redisConfig},
-    {name: "taEmptyTransaction", hostId: "main", redis: redisConfig},
-    {name: "taEmptyTransactionStatusCheck", hostId: "main", redis: redisConfig},
-    {name: "taTraceAndParseTransaction", hostId: "main", redis: redisConfig},
-    {name: "taWebhookSend", hostId: "main", redis: redisConfig}
+    {name: "taSetAttestation", hostId: "main", type: "bull", redis: redisConfig},
+    {name: "taSetAttestationStatusCheck", hostId: "main", type: "bull", redis: redisConfig},
+    {name: "taEmptyTransaction", hostId: "main", type: "bull", redis: redisConfig},
+    {name: "taEmptyTransactionStatusCheck", hostId: "main", type: "bull", redis: redisConfig},
+    {name: "taTraceAndParseTransaction", hostId: "main", type: "bull", redis: redisConfig},
+    {name: "taWebhookSend", hostId: "main", type: "bull", redis: redisConfig}
   ]
 },
 {

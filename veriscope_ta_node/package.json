@@ -2,29 +2,29 @@
   "name": "veriscope",
   "version": "1.0.0",
   "dependencies": {
-    "@0xhamachi/ethereum-events": "^0.1.1",
-    "@ethereumjs/devp2p": "^4.2.0",
-    "@keyv/redis": "^2.2.1",
-    "axios": "^1.6.0",
-    "bull": "^4.1.1",
-    "bull-arena": "^2.8.3",
-    "cookie-parser": "^1.4.6",
-    "crypto-js": "^4.1.1",
-    "dotenv": "^8.2.0",
-    "eth-crypto": "^2.0.0",
-    "ethers": "^5.0.30",
-    "express": "^4.17.1",
-    "express-jwt": "^6.1.0",
-    "express-session": "^1.17.2",
-    "http-errors": "^1.8.1",
-    "ioredis": "^4.28.1",
-    "keyv": "^4.0.4",
-    "pako": "^1.0.10",
+    "@keyv/redis": "^2.8.5",
+    "axios": "^1.21.0",
+    "body-parser": "^1.20.9",
+    "bull": "^4.16.5",
+    "bull-arena": "^4.10.0",
+    "dotenv": "^16.6.1",
+    "ethers": "^6.17.0",
+    "express": "^4.22.3",
+    "express-jwt": "^8.5.1",
+    "express-session": "^1.19.0",
+    "http-errors": "^2.0.1",
+    "ioredis": "^5.9.0",
+    "keyv": "^4.5.4",
+    "p-limit": "^3.1.0",
+    "pako": "^2.1.0",
     "require-dir": "^1.2.0",
-    "secp256k1": "^4.0.2",
-    "underscore": "^1.13.6",
-    "web3": "^1.2.6",
-    "web3-eth-abi": "^1.2.6",
-    "winston": "^3.3.3"
+    "underscore": "^1.13.8",
+    "winston": "^3.19.0"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
   }
 }

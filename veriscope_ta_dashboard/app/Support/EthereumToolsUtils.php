@@ -17,9 +17,6 @@
 
 namespace App\Support;
 
-use Sop\CryptoTypes\Asymmetric\EC\ECPublicKey;
-use Sop\CryptoTypes\Asymmetric\EC\ECPrivateKey;
-use Sop\CryptoEncoding\PEM;
 use kornrunner\Keccak;
 
 use InvalidArgumentException;
@@ -50,37 +47,14 @@ class EthereumToolsUtils
      */
     public static function generateNewPrivateKey()
     {
+        // A valid key is between 1 and the secp256k1 group order minus 1
+        $order = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
 
-        $config = [
-            'private_key_type' => OPENSSL_KEYTYPE_EC,
-            'curve_name' => 'secp256k1'
-        ];
+        do {
+            $key = bin2hex(random_bytes(32));
+        } while ($key === str_repeat('0', 64) || strcmp($key, $order) >= 0);
 
-        $res = openssl_pkey_new($config);
-        if (!$res) {
-            throw new RuntimeException(
-                'ERROR: Failed to generate private key. -> ' . openssl_error_string()
-            );
-        }
-
-        // Generate Private Key
-        openssl_pkey_export($res, $priv_key);
-
-        // Get The Public Key
-        $key_detail = openssl_pkey_get_details($res);
-        $pub_key = $key_detail["key"];
-        $priv_pem = PEM::fromString($priv_key);
-
-        // Convert to Elliptic Curve Private Key Format
-        $ec_priv_key = ECPrivateKey::fromPEM($priv_pem);
-
-        // Then convert it to ASN1 Structure
-        $ec_priv_seq = $ec_priv_key->toASN1();
-
-        // Private Key & Public Key in HEX
-        $priv_key_hex = bin2hex($ec_priv_seq->at(1)->asOctetString()->string());
-
-        return $priv_key_hex;
+        return $key;
     }
 
     /**
@@ -204,17 +178,17 @@ class EthereumToolsUtils
 
         $signature->recoveryParam += (int) ($chainId ? ($chainId * 2 + 35) : 27);
 
-        $sig = $signature->r->toString(16).$signature->s->toString(16);
-
-        $message = "0x".$sig.dechex($signature->recoveryParam);
-
+        // toString drops leading zeros, but both values must keep their full length
+        $r = str_pad($signature->r->toString(16), 64, '0', STR_PAD_LEFT);
+        $s = str_pad($signature->s->toString(16), 64, '0', STR_PAD_LEFT);
+        $v = dechex($signature->recoveryParam);
 
         return [
           "hash" => "0x".$hash,
-          "sig" => "0x".$sig.dechex($signature->recoveryParam),
-          'r' => '0x'.mb_substr(mb_substr($message, 2),0, 64),
-          's' => '0x'.substr(mb_substr(mb_substr($message, 2),64, 128),0,-2),
-          'v' => '0x'.mb_substr(mb_substr($message, 2),128, 130),
+          "sig" => "0x".$r.$s.$v,
+          'r' => '0x'.$r,
+          's' => '0x'.$s,
+          'v' => '0x'.$v,
         ];
     }
 
@@ -512,7 +486,9 @@ class EthereumToolsUtils
       $result = openssl_decrypt(self::hexToStr($encryptedData), $cipher, self::hexToStr($ekey), $options=OPENSSL_RAW_DATA, self::hexToStr($iv));
 
 
-      if(openssl_error_string() !== false && openssl_error_string() !== "error:0909006C:PEM routines:get_name:no start line"){
+      // Not openssl_error_string(): it also returns errors of earlier, unrelated calls, such as
+      // the check of the API token
+      if($result === false){
         throw new \Exception("Could not Decrypt data", 1);
       }
 

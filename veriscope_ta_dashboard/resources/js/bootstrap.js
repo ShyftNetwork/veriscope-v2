@@ -33,11 +33,6 @@ if (token) {
 
 import Echo from 'laravel-echo'
 
-console.log('process.env.MIX_PUSHER_APP_KEY');
-console.log(process.env.MIX_PUSHER_APP_KEY);
-console.log('window.location.hostname');
-console.log(window.location.hostname);
-
 
 window.Pusher = require('pusher-js');
 

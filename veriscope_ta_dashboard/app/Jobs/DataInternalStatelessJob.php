@@ -67,7 +67,7 @@ class DataInternalStatelessJob implements ShouldQueue
         ->useSecret($webhook_secret->value)
         ->dispatch();
       } else {
-         new \Exception("Missing webhook_url or webhook_secret");
+         Log::error("{$this->invokedMethod} not sent: webhook_url or webhook_secret is not set (Constants page)");
       }
 
 

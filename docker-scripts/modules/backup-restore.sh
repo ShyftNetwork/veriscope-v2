@@ -2,10 +2,12 @@
 # Backup and Restore utilities for Veriscope Docker deployment
 
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-BACKUP_DIR="${BACKUP_DIR:-./backups}"
+# Backups hold the database and the .env files with the keys
+umask 077
+BACKUP_DIR="${BACKUP_DIR:-docker-scripts/backups}"
 mkdir -p "$BACKUP_DIR"
 
 # Colors
@@ -192,10 +194,8 @@ validate_backup_path() {
 
 # Load database credentials from .env
 load_db_credentials() {
-    if [ -f ".env" ]; then
-        source .env
-    fi
-
+    POSTGRES_USER="${POSTGRES_USER:-$(sed -n 's/^POSTGRES_USER=//p' .env 2>/dev/null | tail -1 | tr -d "\"'\r")}"
+    POSTGRES_DB="${POSTGRES_DB:-$(sed -n 's/^POSTGRES_DB=//p' .env 2>/dev/null | tail -1 | tr -d "\"'\r")}"
     POSTGRES_USER="${POSTGRES_USER:-trustanchor}"
     POSTGRES_DB="${POSTGRES_DB:-trustanchor}"
 }
@@ -324,19 +324,34 @@ restore_database() {
 
     echo_info "Restoring database from: $backup_file"
 
-    # Handle gzipped files
-    if [[ "$backup_file" == *.gz ]]; then
-        if ! gunzip -c "$backup_file" | docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB" 2>/dev/null; then
-            echo_error "Database restore failed"
-            log_operation "DATABASE_RESTORE" "FAILED" "$backup_file - psql command failed"
-            return 1
-        fi
-    else
-        if ! docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB" < "$backup_file" 2>/dev/null; then
-            echo_error "Database restore failed"
-            log_operation "DATABASE_RESTORE" "FAILED" "$backup_file - psql command failed"
-            return 1
-        fi
+    local read_backup=cat
+    if [[ "$backup_file" == *.gz ]]; then read_backup="gunzip -c"; fi
+
+    # The last lines of a complete backup say so. Half a backup must not replace the database.
+    if ! $read_backup "$backup_file" | tail -n 10 | grep -q "PostgreSQL database dump complete"; then
+        echo_error "This backup is not complete: $backup_file"
+        log_operation "DATABASE_RESTORE" "FAILED" "$backup_file - not complete"
+        return 1
+    fi
+
+    # Nothing may write to the database meanwhile
+    local running
+    running=$(docker compose -f "$COMPOSE_FILE" ps --services --status running 2>/dev/null | grep -xE 'app|ta-node' | tr '\n' ' ')
+    if [ -n "$running" ]; then docker compose -f "$COMPOSE_FILE" stop $running || return 1; fi
+
+    # Empty the database and fill it from the backup, all or nothing: after an error the old data
+    # is still there. Without emptying it first, existing tables would keep their old rows.
+    local status=0 errors
+    errors=$({ echo "SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO PUBLIC;"; $read_backup "$backup_file"; } \
+        | docker compose -f "$COMPOSE_FILE" exec -T postgres psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "$POSTGRES_DB" 2>&1 >/dev/null) || status=1
+
+    if [ -n "$running" ]; then docker compose -f "$COMPOSE_FILE" start $running || true; fi
+
+    if [ "$status" != 0 ]; then
+        echo_error "Database restore failed. The database was not changed."
+        echo "$errors" | tail -n 5 >&2
+        log_operation "DATABASE_RESTORE" "FAILED" "$backup_file - psql command failed"
+        return 1
     fi
 
     echo_info "Database restored successfully"

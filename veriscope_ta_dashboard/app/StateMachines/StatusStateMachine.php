@@ -254,7 +254,7 @@ class StatusStateMachine extends StateMachine
               function ($from, $model) {
                $type = $model->getUserType();
                // If BE_KYC_UPDATE and this state is happening on the benificiary end
-               if($type === 'BENEFICIARY' && $model->webhook_status()->canBe('BE_KYC_SENT') ){
+               if($type === 'BENEFICIARY'){
                 // Invoke DataExternalJob('Beneficiary')
                 DataExternalJob::dispatch($model, 'BE_KYC');
               } elseif ($type === 'ORIGINATOR' && $model->ivms_status()->canBe('BE_ENC_SENT') ) {
@@ -267,7 +267,7 @@ class StatusStateMachine extends StateMachine
               function ($from, $model) {
               $type = $model->getUserType();
               // If OR_KYC_UPDATE and this state is happening on the originator end
-              if($type === 'ORIGINATOR' && $model->webhook_status()->canBe('OR_KYC_SENT') ){
+              if($type === 'ORIGINATOR'){
                 // Invoke DataExternalJob('Orignator')
                 DataExternalJob::dispatch($model, 'OR_KYC');
               } elseif ($type === 'BENEFICIARY' && $model->ivms_status()->canBe('OR_ENC_SENT') ) {

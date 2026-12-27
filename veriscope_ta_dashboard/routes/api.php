@@ -18,10 +18,12 @@ if (App::environment('new_prod')) {
 |
 */
 
-$throttleLimits = 'throttle:50,1';
+// The "api" group has its own limit. Without a name of its own, this one shares that
+// counter, every request counts twice and only 25 a minute get through.
+$throttleLimits = 'throttle:200,1,api-routes';
 if(config('app.env') == 'local') 'throttle:99999,1';
 
-Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
+Route::group(['middleware' => ['auth:api', 'shyft.revoked', $throttleLimits]], function() {
 
     Route::group(['prefix' => 'v1/server', 'namespace' => 'Api\Server'], function() {
 
@@ -49,7 +51,7 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
         Route::get('get_ta_key_value_pairs/{ta_account}','TrustAnchorController@get_ta_key_value_pairs');
 
 
-        Route::delete('delete_sandbox_templates','TrustAnchorController@delete_sandbox_templates');
+        Route::delete('delete_sandbox_templates','TrustAnchorController@delete_sandbox_templates')->middleware('admin.only');
 
         /* Blockchain analytics api methods */
 
@@ -59,10 +61,10 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
 
         /* Events api methods */
 
-        Route::get('refresh_event_sync', 'BlockEventsController@getRefreshEventSync');
+        Route::get('refresh_event_sync', 'BlockEventsController@getRefreshEventSync')->middleware('admin.only');
 
         Route::get('get-latest-block-events', 'BlockEventsController@getBlockEvents');
-        Route::post('edit-latest-block-event/{id}', 'BlockEventsController@editBlockEvent');
+        Route::post('edit-latest-block-event/{id}', 'BlockEventsController@editBlockEvent')->middleware('admin.only');
 
 
         /* Validate Crypto Proof */
@@ -72,11 +74,11 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
 
        /* Bloom filter */
 
-       Route::post('upload_addresses','TrustAnchorController@set_upload_addresses');
+       Route::post('upload_addresses','TrustAnchorController@set_upload_addresses')->middleware('admin.only');
        Route::get('upload_addresses','TrustAnchorController@get_upload_addresses');
-       Route::delete('upload_addresses','TrustAnchorController@del_upload_addresses');
+       Route::delete('upload_addresses','TrustAnchorController@del_upload_addresses')->middleware('admin.only');
        /* Rescan Attestations */
-       Route::post('rescan_attestations','TrustAnchorController@rescan_attestations');
+       Route::post('rescan_attestations','TrustAnchorController@rescan_attestations')->middleware('admin.only');
        /* Syetem Checks */
        Route::get('systemchecks', 'SystemChecksController@index')->withoutMiddleware(['auth:api']);
 
@@ -93,7 +95,7 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
         Route::get('trust-anchor-extra-data-unique-validations','DiscoveryController@validations');
         Route::get('blockchain-analytics-addresses','BlockchainAnalyticsAddressesController@index');
         Route::get('get-blockchain-analytics-report','BlockchainAnalyticsAddressesController@get_report');
-        Route::post('create-blockchain-analytics-report/{id}','BlockchainAnalyticsAddressesController@createReport');
+        Route::post('create-blockchain-analytics-report/{id}','BlockchainAnalyticsAddressesController@createReport')->middleware('own.id');
 
         Route::resource('baProviders',   'BlockchainAnalyticsController', ['only' => ['index', 'show']]);
 
@@ -110,7 +112,7 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
         Route::resource('countries','LocationController', ['only' => ['index', 'show']]);
 
         Route::get('wallet-types','TrustAnchorController@wallet_types');
-        Route::get('wallet-addresses/{id}','TrustAnchorController@wallet_addresses');
+        Route::get('wallet-addresses/{id}','TrustAnchorController@wallet_addresses')->middleware('own.id');
 
         Route::get('kyctemplates','KycTemplateController@index');
         Route::get('kyc-template-details','KycTemplateController@kyc_template_details');
@@ -122,24 +124,24 @@ Route::group(['middleware' => ['auth:api', $throttleLimits]], function() {
         Route::get('trustanchor-users','TrustAnchorController@trustanchor_users');
         Route::get('trustanchor-user-attestations','TrustAnchorController@trust_anchor_user_attestations');
 
-        Route::post('contracts/trust-anchor/{id}/create-ta-account', 'ContractsController@create_ta_account');
-        Route::post('contracts/trust-anchor/{id}/ta-save-ivms', 'ContractsController@ta_save_ivms');
-        Route::post('contracts/trust-anchor/{id}/ta-is-verified', 'ContractsController@ta_is_verified');
+        Route::post('contracts/trust-anchor/{id}/create-ta-account', 'ContractsController@create_ta_account')->middleware('own.id');
+        Route::post('contracts/trust-anchor/{id}/ta-save-ivms', 'ContractsController@ta_save_ivms')->middleware('own.id');
+        Route::post('contracts/trust-anchor/{id}/ta-is-verified', 'ContractsController@ta_is_verified')->middleware('own.id');
 
-        Route::post('contracts/trust-anchor/{id}/export-ivms-data/{type?}', 'ContractsController@export_ivms_data');
+        Route::post('contracts/trust-anchor/{id}/export-ivms-data/{type?}', 'ContractsController@export_ivms_data')->middleware('own.id');
 
-        Route::post('contracts/trust-anchor/{id}/ta-get-balance', 'ContractsController@ta_get_balance');
+        Route::post('contracts/trust-anchor/{id}/ta-get-balance', 'ContractsController@ta_get_balance')->middleware('own.id');
 
-        Route::get('contracts/trust-anchor/{id}/ta-get-discovery-layer-keys', 'ContractsController@ta_get_discovery_layer_keys');
+        Route::get('contracts/trust-anchor/{id}/ta-get-discovery-layer-keys', 'ContractsController@ta_get_discovery_layer_keys')->middleware('own.id');
 
 
-        Route::get('contracts/trust-anchor/{id}/ta-get-trust-anchors', 'ContractsController@ta_get_trust_anchors');
-        Route::post('contracts/trust-anchor/{id}/ta-assign-crypto-address', 'ContractsController@ta_assign_crypto_address');
-        Route::post('contracts/trust-anchor/{id}/ta-set-key-value-pair', 'ContractsController@ta_set_key_value_pair');
+        Route::get('contracts/trust-anchor/{id}/ta-get-trust-anchors', 'ContractsController@ta_get_trust_anchors')->middleware('own.id');
+        Route::post('contracts/trust-anchor/{id}/ta-assign-crypto-address', 'ContractsController@ta_assign_crypto_address')->middleware('own.id');
+        Route::post('contracts/trust-anchor/{id}/ta-set-key-value-pair', 'ContractsController@ta_set_key_value_pair')->middleware('own.id');
 
-        Route::get('contracts/trust-anchor/{id}/ta-get-user-wallet-addresses', 'ContractsController@ta_get_user_wallet_addresses');
-        Route::get('contracts/trust-anchor/{id}/ta-get-all-users', 'ContractsController@ta_get_all_users');
-        Route::get('contracts/trust-anchor/{id}/ta-get-all-attestations', 'ContractsController@ta_get_all_attestations');
+        Route::get('contracts/trust-anchor/{id}/ta-get-user-wallet-addresses', 'ContractsController@ta_get_user_wallet_addresses')->middleware('own.id');
+        Route::get('contracts/trust-anchor/{id}/ta-get-all-users', 'ContractsController@ta_get_all_users')->middleware('own.id');
+        Route::get('contracts/trust-anchor/{id}/ta-get-all-attestations', 'ContractsController@ta_get_all_attestations')->middleware('own.id');
 
 
         Route::get('systemchecks', 'SystemChecksController@index');

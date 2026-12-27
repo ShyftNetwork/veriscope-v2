@@ -1,4 +1,7 @@
 ---
+- name: Find the addresses of the dashboard servers
+  ansible.builtin.import_playbook: find-dashboard-addresses.yaml
+
 - name: Install Nethermind
   hosts: nethermind
   gather_facts: true
@@ -11,6 +14,13 @@
     nm_db_backup_archive_s3_key: "v{{ target_nethermind_version }}/{{ veriscope_target }}.tar.gz"
     nm_db_backup_archive_url: "{{ network_facts[veriscope_target]['nm_db_backup_bucket_url'] }}/v{{ target_nethermind_version }}/{{ veriscope_target }}.tar.gz"
   tasks:
+
+    - name: Check that the dashboard servers are known
+      ansible.builtin.assert:
+        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and dashboards_without_address | length == 0)
+        fail_msg: No address known for {{ dashboards_without_address | join(', ') }}. Do not use --limit, or set private_ip for these hosts in the inventory.
+      vars:
+        dashboards_without_address: "{{ groups['web'] | default([]) | map('extract', hostvars) | rejectattr('private_ip', 'defined') | rejectattr('nethermind_client_ip', 'defined') | map(attribute='inventory_hostname') | list }}"
 
     - name: Check inputs - Install nethermind
       ansible.builtin.assert:
@@ -33,7 +43,6 @@
           - libsnappy-dev
           - libc6-dev
           - libc6
-          - node-ws
           - vim
           - unzip
           - jq
@@ -42,6 +51,21 @@
           - python3-setuptools
         state: present
         update_cache: true
+
+    # A server that also runs the dashboard has wscat from npm. Ubuntu's node-ws package
+    # conflicts with its Node.js.
+    - name: Look for wscat - Install Nethermind
+      ansible.builtin.shell: command -v wscat
+      register: wscat_present
+      changed_when: false
+      failed_when: false
+
+    - name: Install wscat - Install Nethermind
+      ansible.builtin.apt:
+        name: node-ws
+        state: present
+      become: true
+      when: wscat_present.rc != 0
 
     - name: Ensure python requirements are installed for AWS services - Install Nethermind
       ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml

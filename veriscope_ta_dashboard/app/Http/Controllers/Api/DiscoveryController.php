@@ -119,7 +119,7 @@ class DiscoveryController extends Controller
           $count = TrustAnchorExtraDataUniqueValidation::where('trust_anchor_address', $trust_anchor_address)->where('key_value_pair_name', $key_value_pair_name)->count();
 
           if ($count > 0) {
-            $transaction['action'] = '<a href="/backoffice/discovery/'.$trust_anchor_address.'|'.$key_value_pair_name.'/validations" class="btn btn--alt btn--sm">Validations</a> ';
+            $transaction['action'] = '<a href="/backoffice/discovery/'.rawurlencode($trust_anchor_address.'|'.$key_value_pair_name).'/validations" class="btn btn--alt btn--sm">Validations</a> ';
           }
         }
 

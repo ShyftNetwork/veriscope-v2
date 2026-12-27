@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api\Server;
 
 use Illuminate\Http\Request;
+use App\Support\TaNodeClient;
 use App\Http\Controllers\Controller;
 use App\{TrustAnchor, SandboxTrustAnchorUserCryptoAddress, VerifiedTrustAnchor, TrustAnchorExtraDataUnique, SmartContractAttestation, KycTemplate, KycTemplateState, UploadAddressFile};
 use App\Http\Requests\{CreateKycTemplateRequest, RetryKycTemplateRequest, GetTrustAnchorApiUrlRequest, EncryptIvmsRequest, DecryptIvmsRequest, CryptoProofRequest, SetTAKeyValuePairRequest, SetUploadAddressesRequest, GetUploadAddressesRequest};
 use Illuminate\Support\Facades\Log;
-use GuzzleHttp\Client;
 use GuzzleHttp\Throwable\ClientException;
 use App\Support\EthereumToolsUtils;
 use Illuminate\Validation\ValidationException;
@@ -30,7 +30,6 @@ class TrustAnchorController extends Controller
      */
       public function __construct()
       {
-          $this->http_api_url = env('HTTP_API_URL');
           $this->bloom_filter = new BloomFilter();
           $this->bloom_filter->setConfig(
             config('bloomfilter.host'),
@@ -153,10 +152,10 @@ class TrustAnchorController extends Controller
           $ta_key_value = $input['value'];
           $verifiedKey = DB::table('discovery_layer_keys')->get()->pluck('key')->toArray();
 
-          if (array_search($ta_key_name, $verifiedKey) != false) {
-            $url = $this->http_api_url.'/ta-set-key-value-pair?user_id=1&account='.$ta_account.'&ta_key_name='.$ta_key_name.'&ta_key_value='.$ta_key_value;
-            $client = new Client();
-            $res = $client->request('GET', $url);
+          if (in_array($ta_key_name, $verifiedKey, true)) {
+            $res = (new TaNodeClient)->get('/ta-set-key-value-pair', [
+              'user_id' => 1, 'account' => $ta_account, 'ta_key_name' => $ta_key_name, 'ta_key_value' => $ta_key_value,
+            ]);
 
             if ($res->getStatusCode() == 200) {
                 return response()->json([]);
@@ -452,7 +451,7 @@ class TrustAnchorController extends Controller
             if($throwable instanceof ValidationException){
               return response()->json(['error' => $throwable->errors() ],400);
             } else {
-              return response()->json(['error' => $throwable->getTrace() ],400);
+              return response()->json(['error' => $throwable->getMessage() ],400);
             }
 
 
@@ -477,30 +476,28 @@ class TrustAnchorController extends Controller
 
           #prepare the template
           $kt = KycTemplate::where(['attestation_hash' => $attestation_hash, 'system_ta_account' => $ta->account_address])->firstOrFail();
-          $trustAnchorType = $kt->getUserType();
 
           try {
 
-            if($trustAnchorType === 'BENEFICIARY') {
-              //Transition Step 1: BE_DATA_FAILED
-              if($kt->webhook_status()->is('BE_DATA_FAILED') && $kt->webhook_status()->canBe('BE_DATA_SENT')){
-               DataExternalJob::dispatch($kt, 'BE_DATA');
-              }
-              //Transition Step 2: BE_KYC_FAILED
-              if($kt->webhook_status()->is('BE_KYC_FAILED') && $kt->webhook_status()->canBe('BE_KYC_SENT')){
-               DataExternalJob::dispatch($kt, 'BE_KYC');
-              }
+            $webhook = (string) $kt->webhook_status;
+            $ivms = (string) $kt->ivms_status;
 
-            }elseif($trustAnchorType === 'ORIGINATOR') {
-              //Transition Step 1: OR_DATA_FAILED
-              if($kt->webhook_status()->was('OR_DATA_FAILED') && $kt->webhook_status()->canBe('OR_DATA_SENT')){
-               DataExternalJob::dispatch($kt,'OR_DATA');
+            if (str_ends_with($webhook, '_REQ_FAILED')) {
+              DataInternalJob::dispatch($kt, substr($webhook, 0, -7));
+            } elseif (str_ends_with($webhook, '_FAILED')) {
+              DataExternalJob::dispatch($kt, substr($webhook, 0, -7));
+            } else {
+              // Earlier versions could leave our KYC data unsent
+              $side = $kt->getUserType() === 'BENEFICIARY' ? 'BE' : 'OR';
+              $answer = $kt->status()->snapshotWhen("{$side}_KYC_UPDATE");
+              $sent = $kt->webhook_status()->snapshotWhen("{$side}_KYC_SENT");
+              if ($answer && (!$sent || $sent->id < $answer->id)) {
+                DataExternalJob::dispatch($kt, "{$side}_KYC");
               }
-              //Transition Step 2: OR_KYC_FAILED
-              if($kt->webhook_status()->is('OR_KYC_FAILED') && $kt->webhook_status()->canBe('OR_KYC_SENT')){
-               DataExternalJob::dispatch($kt,'OR_KYC');
-              }
+            }
 
+            if (str_ends_with($ivms, '_FAILED')) {
+              DataInternalIVMSJob::dispatch($kt, substr($ivms, 0, -7));
             }
 
             return response()->json($kt);
@@ -511,7 +508,7 @@ class TrustAnchorController extends Controller
             if($throwable instanceof ValidationException){
               return response()->json(['error' => $throwable->errors() ],400);
             } else {
-              return response()->json(['error' => $throwable->getTrace() ],400);
+              return response()->json(['error' => $throwable->getMessage() ],400);
             }
 
 
@@ -545,6 +542,9 @@ class TrustAnchorController extends Controller
             return response()->json([]);
           }
 
+          // oldest first; without a fixed order, pages can repeat or miss records
+          $paginatedTemplates = $paginatedTemplates->orderBy('id');
+
           // apply pagination
           if($perPage !== -1) {
             $paginatedTemplates = $paginatedTemplates->offset(($page-1) * $perPage)->limit($perPage)->get();
@@ -575,8 +575,6 @@ class TrustAnchorController extends Controller
           $input = $request->all();
           $public_key = $input['public_key'];
           $ivms_json = $input['ivms_json'];
-          Log::debug($public_key);
-          Log::debug($ivms_json);
 
 
           try {
@@ -591,7 +589,7 @@ class TrustAnchorController extends Controller
 
           } catch (\Throwable $e) {
 
-            Log::error('TrustAnchorController encrypt_ivms_test: ' . print_r($e, true));
+            Log::error('TrustAnchorController encrypt_ivms_test: ' . $e->getMessage());
             return response()->json(['error' => $e->getMessage()],400);
 
           }
@@ -623,7 +621,7 @@ class TrustAnchorController extends Controller
 
           } catch (\Throwable $e) {
 
-            Log::error('TrustAnchorController decrypt_ivms_test: ' . print_r($e, true));
+            Log::error('TrustAnchorController decrypt_ivms_test: ' . $e->getMessage());
 
             return response()->json(['error' => $e->getMessage()],400);
 
@@ -659,8 +657,6 @@ class TrustAnchorController extends Controller
         $input = $request->all();
         $type = $input['type'];
         $template = $input['template'];
-        Log::debug($type);
-        Log::debug($template);
 
 
         try {

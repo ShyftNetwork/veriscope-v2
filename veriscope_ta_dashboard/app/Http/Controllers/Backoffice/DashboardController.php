@@ -7,8 +7,7 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Exception;
-use Firebase\JWT\JWT;
-use Firebase\JWT\Key;
+use App\Support\TaNodeClient;
 
 
 class DashboardController extends Controller
@@ -43,16 +42,7 @@ class DashboardController extends Controller
 
     public function arena_auth(){
 
-      $signingSecret = config('shyft.webhook_client_secret');
-
-      $payload = array(
-       "iss" => config('app.url'),
-       "aud" => config('app.url')
-      );
-
-      $jwt = JWT::encode($payload, $signingSecret, 'HS256');
-
-      return redirect('/arena/?token='.$jwt);
+      return redirect('/arena/?token='.TaNodeClient::token(TaNodeClient::ARENA_AUDIENCE));
 
     }
 }

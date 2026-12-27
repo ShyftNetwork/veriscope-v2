@@ -10,6 +10,9 @@
         success_msg: Required inputs provided. Proceeding to install/update addressproofs module.
         fail_msg: Required inputs not provided. Please provide required values and try again.
 
+    - name: Fix outdated apt sources
+      ansible.builtin.import_tasks: ../tasks/fix-apt-sources.yaml
+
     - name: Install prerequisite packages - addressproofs
       ansible.builtin.apt:
         state: present

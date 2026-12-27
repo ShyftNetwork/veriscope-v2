@@ -1,7 +1,5 @@
 /vendor
 /node_modules
-package-lock.json
-composer.lock
 
 # Log files (legacy files from old supervisord config)
 *.log

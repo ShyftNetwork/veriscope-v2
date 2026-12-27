@@ -45,6 +45,8 @@ class ResetPasswordController extends Controller
     public function rules()
     {
         return [
+            'token' => 'required|string',
+            'email' => 'required|email',
             'password' => 'required|min:8|regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/|confirmed',
         ];
     }

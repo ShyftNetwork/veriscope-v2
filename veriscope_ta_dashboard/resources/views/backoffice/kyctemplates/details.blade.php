@@ -26,6 +26,7 @@ kyctemplate
         }
       ]"
       :hideSearch=true
+      :haspagination=false
   ></good-table>
   <br>
   <br>
@@ -53,6 +54,7 @@ kyctemplate
       }
     ]"
     :hideSearch=true
+    :haspagination=false
 ></good-table>
 <br>
 <br>
@@ -80,6 +82,7 @@ kyctemplate
     }
   ]"
   :hideSearch=true
+  :haspagination=false
 ></good-table>
 <br>
 <br>
@@ -107,6 +110,7 @@ kyctemplate
     }
   ]"
   :hideSearch=true
+  :haspagination=false
 ></good-table>
 
 @endsection('content')

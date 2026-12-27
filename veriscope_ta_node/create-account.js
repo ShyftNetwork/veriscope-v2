@@ -1,11 +1,4 @@
-const Web3 = require('web3');
-
-const dotenv = require('dotenv');
-dotenv.config();
-
-const testNetHttpUrl = process.env.HTTP;
-
-let web3 = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
+const { ethers } = require('./lib/eth');
 
 // node -e 'require("./create-account").trustAnchorCreateAccount()'
 module.exports.trustAnchorCreateAccount = function () {
@@ -13,7 +6,8 @@ module.exports.trustAnchorCreateAccount = function () {
 };
 
 function trustAnchorCreateAccount() {
-
-    var result = web3.eth.accounts.create();
-    console.log('%j', result);
+    const wallet = ethers.Wallet.createRandom();
+    // Same shape web3.eth.accounts.create() printed. Strip the 0x when pasting
+    // the key into TRUST_ANCHOR_PK (see ta-node-env).
+    console.log('%j', { address: wallet.address, privateKey: wallet.privateKey });
 }

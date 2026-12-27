@@ -67,8 +67,8 @@ class BlockexplorerController extends Controller
           // $event->payload = $data->data;
           // // $event->payload = $data['message'];
           $attestation['action'] = '<a href="/backoffice/blockexplorer/attestation/'.$attestation->id.'/view" class="btn btn--alt btn--sm">view</a> ';
-          $attestation['ta-account'] = '<a href="/backoffice/blockexplorer/ta-account/'.$attestation->ta_account.'/view" class="btn btn--alt btn--sm">'.$attestation->ta_account.'</a> ';
-          $attestation['user-account'] = '<a href="/backoffice/blockexplorer/user-account/'.$attestation->user_account.'/view" class="btn btn--alt btn--sm">'.$attestation->user_account.'</a> ';
+          $attestation['ta-account'] = '<a href="/backoffice/blockexplorer/ta-account/'.rawurlencode($attestation->ta_account ?? '').'/view" class="btn btn--alt btn--sm">'.e($attestation->ta_account).'</a> ';
+          $attestation['user-account'] = '<a href="/backoffice/blockexplorer/user-account/'.rawurlencode($attestation->user_account ?? '').'/view" class="btn btn--alt btn--sm">'.e($attestation->user_account).'</a> ';
         }
 
         // return the current params and rows back
@@ -130,8 +130,8 @@ class BlockexplorerController extends Controller
           // $event->payload = $data->data;
           // $event->payload = $data['message'];
           $transaction['action'] = '<a href="/backoffice/blockexplorer/transaction/'.$transaction->id.'/view" class="btn btn--alt btn--sm">view</a> ';
-          $transaction['to_address_action'] = '<a href="/backoffice/blockexplorer/address/'.$transaction->to_address.'/view" class="btn btn--alt btn--sm">'.$transaction->to_address.'</a> ';
-          $transaction['from_address_action'] = '<a href="/backoffice/blockexplorer/address/'.$transaction->from_address.'/view" class="btn btn--alt btn--sm">'.$transaction->from_address.'</a> ';
+          $transaction['to_address_action'] = '<a href="/backoffice/blockexplorer/address/'.rawurlencode($transaction->to_address ?? '').'/view" class="btn btn--alt btn--sm">'.e($transaction->to_address).'</a> ';
+          $transaction['from_address_action'] = '<a href="/backoffice/blockexplorer/address/'.rawurlencode($transaction->from_address ?? '').'/view" class="btn btn--alt btn--sm">'.e($transaction->from_address).'</a> ';
 
         }
 

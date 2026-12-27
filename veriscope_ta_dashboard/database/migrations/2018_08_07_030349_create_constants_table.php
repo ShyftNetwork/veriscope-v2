@@ -23,28 +23,28 @@ class CreateConstantsTable extends Migration
             $table->timestamps();
         });
 
-        factory(Constant::class)->create([
+        Constant::forceCreate([
             'name'        => 'maintenance',
             'description' => 'Maintenance Mode',
             'type'        => 'boolean',
             'value'       => '0',
         ]);
 
-        factory(Constant::class)->create([
+        Constant::forceCreate([
             'name'        => 'lang',
             'description' => 'Default Languauge',
             'type'        => 'text',
             'value'       => 'en',
         ]);
 
-        factory(Constant::class)->create([
+        Constant::forceCreate([
             'name'        => 'sendgrid',
             'description' => 'Sendgrid',
             'type'        => 'boolean',
             'value'       => '1',
         ]);
         
-        factory(Constant::class)->create([
+        Constant::forceCreate([
             'name'        => 'auto_invite',
             'description' => 'Auto Grant New Requests',
             'type'        => 'boolean',

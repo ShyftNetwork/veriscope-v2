@@ -1,4 +1,7 @@
 ---
+- name: Find the addresses of the dashboard servers
+  ansible.builtin.import_playbook: find-dashboard-addresses.yaml
+
 - name: Upgrade nethermind
   hosts: nethermind
   gather_facts: true
@@ -8,9 +11,14 @@
     ethstats_get_enodes: "{{ network_facts[veriscope_target]['ethstats_get_enodes'] }}"
     ethstats_enabled: true
     nm_config_template_path: "templates/nm-config/v{{ target_nethermind_version }}/config.cfg.j2"
-    nm_db_backup_archive_s3_key: "v{{ target_nethermind_version }}/{{ veriscope_target }}.tar.gz"
-    nm_db_backup_archive_url: "{{ network_facts[veriscope_target]['nm_db_backup_bucket_url'] }}/{{ nm_db_backup_archive_s3_key }}"
   tasks:
+
+    - name: Check that the dashboard servers are known
+      ansible.builtin.assert:
+        that: nethermind_is_local | bool or (nethermind_rpc_clients | length > 0 and dashboards_without_address | length == 0)
+        fail_msg: No address known for {{ dashboards_without_address | join(', ') }}. Do not use --limit, or set private_ip for these hosts in the inventory.
+      vars:
+        dashboards_without_address: "{{ groups['web'] | default([]) | map('extract', hostvars) | rejectattr('private_ip', 'defined') | rejectattr('nethermind_client_ip', 'defined') | map(attribute='inventory_hostname') | list }}"
 
     - name: Check inputs - Upgrade Nethermind
       ansible.builtin.assert:
@@ -24,50 +32,61 @@
     - name: Get deployed Nethermind version - Upgrade Nethermind
       ansible.builtin.import_tasks: ../tasks/get-deployed-nm-version.yaml
 
-    - name: Assert versions are different - Upgrade Nethermind
-      ansible.builtin.assert:
-        that: deployed_nm_version != target_nethermind_version
-        success_msg: "Upgrading Nethermind from {{ deployed_nm_version }} to {{ target_nethermind_version }} at {{ nm_root }} with config from {{ nm_config_template_path }}"
-        fail_msg: "Nethermind on the host is {{ deployed_nm_version }} which is already the requested target version ({{ target_nethermind_version }})"
-      ignore_errors: true
-    
-    - name: Exit when versions match - Upgrade Nethermind
-      ansible.builtin.meta: end_host
-      when:
-        - deployed_nm_version == target_nethermind_version
-  
     - name: Print Nethermind upgrade details - Upgrade Nethermind
       ansible.builtin.debug:
-        msg: "Upgrading Nethermind form {{ deployed_nm_version }} to v{{ target_nethermind_version }} at {{ nm_root }} with config from {{ nm_config_template_path }}"
+        msg: "Nethermind {{ deployed_nm_version }} -> v{{ target_nethermind_version }} at {{ nm_root }} with config from {{ nm_config_template_path }}. The chain data in {{ nm_root }}/nethermind_db stays."
+
+    # Everything that can fail for lack of a file or a connection comes before Nethermind stops
+    - name: Check that there is a config for this version - Upgrade Nethermind
+      ansible.builtin.set_fact:
+        nm_config_check: "{{ lookup('ansible.builtin.template', nm_config_template_path) | length }}"
+
+    - name: Get nethermind binaries archive url - Upgrade Nethermind
+      ansible.builtin.import_tasks: ../tasks/get-nethermind-binaries-archive-url.yaml
+
+    - name: Create a folder for the download - Upgrade Nethermind
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: nethermind
+      register: nm_download
+      become: true
+
+    - name: Download Nethermind - Upgrade Nethermind
+      ansible.builtin.get_url:
+        url: "{{ nethermind_download_url }}"
+        dest: "{{ nm_download.path }}/nethermind.zip"
+        mode: '0644'
+      become: true
 
     - name: Stop Nethermind service - Upgrade Nethermind
       ansible.builtin.service:
         name: nethermind
         state: stopped
-      ignore_errors: false
       become: true
 
-    - name: Delete {{ nm_root }} - Upgrade Nethermind
+    # Plugins of another version keep Nethermind from starting
+    - name: Delete the old plugins - Upgrade Nethermind
       ansible.builtin.file:
-        path: "{{ nm_root }}"
+        path: "{{ nm_root }}/plugins"
         state: absent
       become: true
 
-    - name: Get nethermind binaries archive url - Upgrade Nethermind
-      ansible.builtin.import_tasks: ../tasks/get-nethermind-binaries-archive-url.yaml
-
-    - name: Print Nethermind installation details - Upgrade Nethermind
-      ansible.builtin.debug:
-        msg: "Installing Nethermind v{{ target_nethermind_version }} from {{ nethermind_download_url }} at {{ nm_root }} with config from {{ nm_config_template_path }}"
+    # Not with "vars" on the next task: a value set with set_fact wins from that
+    - name: Install from the download - Upgrade Nethermind
+      ansible.builtin.set_fact:
+        nethermind_download_url: "{{ nm_download.path }}/nethermind.zip"
 
     - name: Install Nethermind DB server - Upgrade Nethermind
       ansible.builtin.import_tasks: ../tasks/install-nm-db-server.yaml
 
-    - name: Install AWS SDK requirements - Upgrade Nethermind
-      ansible.builtin.import_tasks: ../tasks/ensure-boto3.yaml
+    - name: Delete the download - Upgrade Nethermind
+      ansible.builtin.file:
+        path: "{{ nm_download.path }}"
+        state: absent
+      become: true
 
-    - name: Unarchive nm db backup form S3 - Upgrade Nethermind
-      ansible.builtin.import_tasks: ../tasks/unarchive-nm-db-from-s3.yaml
+    - name: Start Nethermind service - Upgrade Nethermind
+      ansible.builtin.import_tasks: ../tasks/start-nethermind-service.yaml
 
 - name: Restart all veriscope services
   ansible.builtin.import_playbook: restart-services.yaml

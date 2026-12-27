@@ -71,7 +71,7 @@ check_certificate_expiry() {
     fi
 
     # Check certificate using certbot
-    local cert_info=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps certbot certificates 2>/dev/null | grep -A 10 "Certificate Name: $service_host")
+    local cert_info=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint certbot certbot certificates 2>/dev/null | grep -A 10 "Certificate Name: $service_host")
 
     if [ -z "$cert_info" ]; then
         echo_warn "⚠ No certificate found for $service_host"
@@ -247,6 +247,7 @@ obtain_ssl_certificate() {
     echo_info "Certificate paths saved to .env"
     echo_info "  Certificate: $cert_dir/fullchain.pem"
     echo_info "  Private Key: $cert_dir/privkey.pem"
+    start_ssl_renewal
 }
 
 # Renew SSL certificate
@@ -276,7 +277,7 @@ renew_ssl_certificate() {
     sleep 2
 
     # Run certbot renew via Docker (uses webroot mode)
-    if docker compose -f "$COMPOSE_FILE" run --rm --entrypoint certbot certbot renew; then
+    if docker compose -f "$COMPOSE_FILE" run --rm --entrypoint certbot certbot renew --webroot -w /var/www/certbot; then
         echo_info "Certificates renewed successfully"
         echo_info "Reloading nginx to pick up new certificates..."
         if ! docker compose -f "$COMPOSE_FILE" exec nginx nginx -s reload; then
@@ -306,6 +307,19 @@ renew_ssl_certificate() {
 # Setup automated certificate renewal (container-based)
 # Starts the certbot container with 12-hour renewal checks
 # Returns: 0 on success, 1 on failure
+# Starts the renewal container if this server has a certificate. Asks nothing.
+start_ssl_renewal() {
+    if is_dev_mode; then return 0; fi
+    docker volume inspect "$(get_project_name)_certbot_conf" >/dev/null 2>&1 || return 0
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint sh certbot -c 'ls /etc/letsencrypt/renewal/*.conf' >/dev/null 2>&1 || return 0
+    if docker compose -f "$COMPOSE_FILE" --profile production up -d --no-deps certbot; then
+        echo_info "HTTPS certificates are renewed automatically"
+    else
+        echo_warn "Automatic certificate renewal did not start. Run: $0 setup-auto-renewal"
+    fi
+    return 0
+}
+
 setup_auto_renewal() {
     echo_info "Setting up automated SSL certificate renewal..."
     echo ""
@@ -367,7 +381,7 @@ setup_auto_renewal() {
     echo ""
     echo_info "Manual Operations:"
     echo_info "  - Force renewal: docker compose run --rm certbot renew --force-renewal"
-    echo_info "  - Check expiry: docker compose run --rm certbot certificates"
+    echo_info "  - Check expiry: docker compose run --rm --entrypoint certbot certbot certificates"
     echo_info "  - Stop auto-renewal: docker compose stop certbot"
     echo ""
 }

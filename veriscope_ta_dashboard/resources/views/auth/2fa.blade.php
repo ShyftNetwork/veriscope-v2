@@ -87,6 +87,11 @@ settings
                             @endif
                         </div>
                     </div>
+                    <div class="form-group">
+                        <div class="col-md-6">
+                            {{ Form::simpleInput('password', 'verify-code', 'Current Authenticator Code', '') }}
+                        </div>
+                    </div>
                     <div class="col-md-6 col-md-offset-5">
 
                         {{ csrf_field() }}

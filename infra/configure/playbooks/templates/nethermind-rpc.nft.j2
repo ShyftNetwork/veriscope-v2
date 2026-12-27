@@ -1,0 +1,12 @@
+# Written by Ansible. Only this server and the dashboard servers may use Nethermind's RPC port.
+# It has its own table, so it works next to ufw and other firewall rules.
+table inet veriscope_rpc
+delete table inet veriscope_rpc
+table inet veriscope_rpc {
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname "lo" accept
+		ip saddr { {{ nethermind_rpc_clients | join(', ') }} } tcp dport 8545 accept
+		tcp dport 8545 drop
+	}
+}

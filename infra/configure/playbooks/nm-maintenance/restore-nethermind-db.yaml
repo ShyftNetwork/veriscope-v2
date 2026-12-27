@@ -9,6 +9,7 @@
     ethstats_get_enodes: "{{ network_facts[veriscope_target]['ethstats_get_enodes'] }}"
     ethstats_enabled: false
     archive_filename: "{{ veriscope_target }}.tar.gz"
+    nm_archive_dir: "/home/{{ service_user }}/nm-archive-download/restore"
   tasks:
 
     - name: Check inputs
@@ -24,17 +25,50 @@
     - name: Get deployed Nethermind version
       ansible.builtin.import_tasks: ../../tasks/get-deployed-nm-version.yaml
 
+    # backup-nethermind-db.yaml stores the archive under the version, such as v1.39.3
+    - name: Create a folder for the backup
+      ansible.builtin.file:
+        path: "{{ nm_archive_dir }}"
+        state: directory
+        mode: '0755'
+
+    # The database is only deleted once the backup is here and readable
+    - name: Download the backup from S3
+      amazon.aws.s3_object:
+        bucket: "{{ network_facts[veriscope_target]['nm_db_backup_bucket_name'] }}"
+        object: "{{ deployed_nm_version }}/{{ archive_filename }}"
+        mode: get
+        dest: "{{ nm_archive_dir }}/{{ archive_filename }}"
+        overwrite: different
+
+    - name: Check that the backup is complete and has the database
+      ansible.builtin.shell: set -o pipefail; tar -tzf "{{ nm_archive_dir }}/{{ archive_filename }}" | awk '/^(\.\/)?nethermind_db\// { found = 1 } END { exit !found }'
+      args:
+        executable: /bin/bash
+      changed_when: false
+
     - name: Stop nethermind service
       ansible.builtin.service:
         name: nethermind
         state: stopped
-    
+
     - name: Delete existing nethermind_db directory
       ansible.builtin.file:
         path: "{{ nm_root }}/nethermind_db"
         state: absent
 
-    - name: Download and extract Nethermind db from archive
-      vars:
-        target_nethermind_version: "{{ deployed_nm_version }}"
-      ansible.builtin.import_tasks: ../../tasks/unarchive-nm-db-from-s3.yaml
+    - name: Extract the backup
+      ansible.builtin.unarchive:
+        src: "{{ nm_archive_dir }}/{{ archive_filename }}"
+        dest: "{{ nm_root }}"
+        remote_src: true
+        owner: veris
+        group: www-data
+
+    - name: Delete the downloaded backup
+      ansible.builtin.file:
+        path: "{{ nm_archive_dir }}"
+        state: absent
+
+    - name: Start nethermind service
+      ansible.builtin.import_tasks: ../../tasks/start-nethermind-service.yaml

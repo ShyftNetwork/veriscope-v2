@@ -58,7 +58,7 @@ class DataExternalStatelessJob implements ShouldQueue
 
       WebhookCall::create()
       ->url($url)
-      ->meta(['invokedMethod' => $this->invokedMethod, 'hasState' => false])
+      ->meta(['counterparty' => true, 'invokedMethod' => $this->invokedMethod, 'hasState' => false])
       ->payload([
         "eventType" => $this->invokedMethod,
         "kycStateMachine" => ["code" => $this->model->status()->getCustomProperty($who.'_ivms_state_code') ],

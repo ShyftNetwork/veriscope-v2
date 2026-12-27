@@ -14,7 +14,7 @@
     nm_db_backup_file_s3_uri: "{{ nm_db_backup_bucket_s3_uri }}/{{ deployed_nm_version }}/{{ archive_filename }}"
     archive_filename: "{{ veriscope_target }}.tar.gz"
     archive_dest: "/home/{{ service_user }}/{{ archive_filename }}"
-    blocknumber_cmd: "curl {{ rpc_endpoint }} -X POST --data {{ blocknumber_postdata | to_json }}"
+    blocknumber_cmd: "curl {{ rpc_endpoint }} -X POST -H 'Content-Type: application/json' --data {{ blocknumber_postdata | to_json }}"
     failure_msg: The difference between chain tip ({{ chain_tip }}) and local tip ({{ local_tip }}) is greater than 10 blocks ({{ difference }}). Hence, the nethermind db was not archived and backed up to S3.
     aws_access_key_id: "{{ lookup('ansible.builtin.env', 'AWS_ACCESS_KEY_ID') }}"
     aws_secret_access_key: "{{ lookup('ansible.builtin.env', 'AWS_SECRET_ACCESS_KEY') }}"

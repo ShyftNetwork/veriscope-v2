@@ -127,12 +127,14 @@ export default {
       },
       onPerPageChange(params) {
         //console.log('onPerPageChange', params);
-        this.updateParams({perPage: params.currentPerPage});
+        this.updateParams({perPage: params.currentPerPage, page: params.currentPage || 1});
         this.loadItems();
       },
       onSortChange(params) {
         //console.log('onSortChange', params);
+        // the table itself goes back to page 1
         this.updateParams({
+          page: 1,
           sort: {
             type: params.sortType,
             field: this.columns[params.columnIndex].field,
@@ -152,7 +154,7 @@ export default {
       onSearch(params) {
         this.updateParams({
           'searchTerm': this.searchTerm,
-          'currentPage': 1,
+          page: 1,
         });
         this.loadItems();
       },

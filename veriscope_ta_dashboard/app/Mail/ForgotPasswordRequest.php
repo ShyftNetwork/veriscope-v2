@@ -18,14 +18,18 @@ class ForgotPasswordRequest extends Mailable
     use Queueable, SerializesModels, SendGrid;
 
     protected $user;
+
+    protected $token;
+
     /**
      * Create a new message instance.
      *
      * @return void
      */
-    public function __construct(User $user)
+    public function __construct(User $user, string $token)
     {
         $this->user = $user;
+        $this->token = $token;
     }
 
     /**
@@ -36,21 +40,13 @@ class ForgotPasswordRequest extends Mailable
     public function build()
     {
 
-        // $url = env('APP_URL').'/auth/password/set/'.$this->user->remember_token;
-        // $toEmail = $this->user->email;
-        // Log::info('Transition not allowed for state: ');
-        // Log::info($url);
-        // return $this->view('grant-access-request')->to($toEmail)->with([
-        //                 'url' => $url
-        //             ]);;
-
         $sendgrid = Constant::where('name', 'sendgrid')->first();
         if($sendgrid->value == 0){
             // fail the job
             throw new SendgridDisabledException('Sendgrid Disabled');
         }
 
-        $url = config('shyft.url').'/auth/password/set/'.$this->user->remember_token;
+        $url = config('shyft.url').route('password.reset', ['token' => $this->token, 'email' => $this->user->email], false);
 
         $toEmail = $this->user->email;
         // override if mail traping set
@@ -71,7 +67,7 @@ class ForgotPasswordRequest extends Mailable
                         ],
                         'dynamic_template_data' => [
                             'url' => $url,
-                            'user' => $this->user,
+                            'user' => $this->user->only(['first_name', 'last_name', 'email']),
                         ],
                     ],
                 ],

@@ -10,7 +10,12 @@ tokens
         <h1 class="h2">
           API Tokens
         </h1>
-        <a href="{{route('token.create')}}" class="btn btn-primary">Create Token</a>
+        <form method="POST" action="{{ route('token.create') }}">
+          @csrf
+          <button type="submit" class="btn btn-primary">Create Token</button>
+        </form>
+        {{-- The Delete buttons in the table submit this form --}}
+        <form method="POST" id="token-revoke">@csrf</form>
 
       </div>
   </div>

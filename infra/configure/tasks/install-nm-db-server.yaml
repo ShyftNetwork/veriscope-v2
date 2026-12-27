@@ -48,6 +48,40 @@
   when: not st.stat.exists or not st.stat.isreg
   become: true
 
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+  when: not nethermind_is_local | bool
+  become: true
+
+- name: Create the folder for Nethermind service additions
+  ansible.builtin.file:
+    path: /etc/systemd/system/nethermind.service.d
+    state: directory
+    mode: '0755'
+  when: not nethermind_is_local | bool
+  become: true
+
+- name: Allow only the dashboard servers to use the RPC port
+  ansible.builtin.template:
+    src: templates/nethermind-rpc.nft.j2
+    dest: /etc/nethermind-rpc.nft
+    mode: '0644'
+  when: not nethermind_is_local | bool
+  become: true
+
+# The rule is loaded every time Nethermind starts, so also after a reboot
+- name: Load the firewall rule before Nethermind starts
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nethermind.service.d/rpc-firewall.conf
+    content: |
+      [Service]
+      ExecStartPre=+/usr/sbin/nft -f /etc/nethermind-rpc.nft
+    mode: '0644'
+  when: not nethermind_is_local | bool
+  become: true
+
 - name: Force systemd to reload configs
   ansible.builtin.systemd:
     daemon_reload: yes

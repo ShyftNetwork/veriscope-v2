@@ -274,6 +274,14 @@ regenerate_webhook_secret() {
 # Creates a new Ethereum wallet and stores credentials in veriscope_ta_node/.env
 # Returns: 0 on success, 1 on failure
 create_sealer_keypair() {
+    # Never replace a live trust anchor key: it cannot be recovered.
+    if grep -qE '^TRUST_ANCHOR_PK="?(0x)?[0-9a-fA-F]{64}' veriscope_ta_node/.env 2>/dev/null; then
+        echo_warn "Keeping the existing trust anchor key in veriscope_ta_node/.env"
+        echo_info "To replace it, back that file up, clear TRUST_ANCHOR_PK, and run this again."
+        sync_webhook_secret
+        return 0
+    fi
+
     echo_info "Generating Ethereum keypair for Trust Anchor..."
 
     # Generate keypair using ethers.js in a one-off container (no need for ta-node to be running)
@@ -301,8 +309,7 @@ create_sealer_keypair() {
 
     echo_info "Generated Ethereum keypair:"
     echo_info "  Address: $address"
-    echo_info "  Private Key: $privatekey"
-    echo_warn "SAVE THESE CREDENTIALS SECURELY!"
+    echo_warn "The private key goes in veriscope_ta_node/.env. Back that file up securely!"
 
     # Update veriscope_ta_node/.env
     if [ -f "veriscope_ta_node/.env" ]; then

@@ -1,9 +1,8 @@
 const utility = require('../utility');
-const Web3 = require('web3');
+const { makeProvider } = require('../lib/eth');
 const fs = require('fs');
 
-const testNetHttpUrl = process.env.HTTP;
-const web3 = new Web3(new Web3.providers.HttpProvider(testNetHttpUrl));
+const provider = makeProvider(process.env.HTTP);
 
 const Contract_TrustAnchorStorage = JSON.parse(fs.readFileSync(process.env.CONTRACTS + 'TrustAnchorStorage.json', 'utf8'));
 const tasInterface = utility.contractInterface(Contract_TrustAnchorStorage);
@@ -17,26 +16,20 @@ module.exports = function(job) {
         reject(new Error("Event name does not match 'EVT_setAttestation'"));
     }
 
-    web3.currentProvider.send({
-      method: "trace_transaction",
-      params: [job.data.evt.transactionHash],
-      jsonrpc: "2.0",
-      id: new Date().getTime()
-    }, function(error, result) {
-      // if is error
-      if (error) {
-        reject(new Error(error));
-      } else if (result.error) {
-        // Handle JSON-RPC errors (e.g., receipt not found)
-        reject(new Error(`JSON-RPC Error ${result.error.code}: ${result.error.message}`));
-      } else if (!result.result || !result.result[0]) {
+    // ethers v6: provider.send resolves with the JSON-RPC result or rejects with the RPC error
+    provider.send("trace_transaction", [job.data.evt.transactionHash]).then(function(trace) {
+      if (!trace || !trace[0]) {
         // Handle missing or empty trace data
         reject(new Error('Trace data not available for transaction'));
       } else {
 
         let parsed = tasInterface.parseTransaction({
-          data: result.result[0].action.input
+          data: trace[0].action.input
         });
+        if (!parsed) {
+          reject(new Error('Could not parse transaction input against TrustAnchorStorage ABI'));
+          return;
+        }
         let args = parsed.args;
 
         let data = {};
@@ -79,6 +72,9 @@ module.exports = function(job) {
         }
 
       }
+    }).catch(function(error) {
+      // JSON-RPC errors (e.g. receipt not found) or transport errors
+      reject(error instanceof Error ? error : new Error(String(error)));
     });
 
   });
