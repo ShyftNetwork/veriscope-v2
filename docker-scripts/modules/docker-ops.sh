@@ -109,6 +109,8 @@ upgrade_services() {
             case "$item" in storage|.env) ;; *) cp -a "$item" /live/ ;; esac
         done
         cp -a /tmp/keep/. /live/database/migrations/
+        # Part of the code, although it is in storage/
+        cp -a storage/app/version.json /live/storage/app/
     '; then
         echo_error "Replacing the code failed. The dashboard is stopped. Fix the problem and run the upgrade again."
         return 1

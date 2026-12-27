@@ -252,6 +252,7 @@ import_files() {
         test -f artisan
         mkdir /tmp/in
         tar -C /tmp/in --no-same-owner -xf -
+        rm -f /tmp/in/storage/app/version.json   # the version of the old server
         cp -a /tmp/in/storage/. storage/
         cp /tmp/in/migrations/*.php database/migrations/ 2>/dev/null || true
         chown -R serviceuser:1000 storage database/migrations
