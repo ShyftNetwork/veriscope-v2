@@ -1,6 +1,6 @@
 # Upgrade manual
 
-## Security release, December 2026
+## Version 5.0.0: security release, December 2026
 
 This release fixes serious security problems. Every operator should install it.
 

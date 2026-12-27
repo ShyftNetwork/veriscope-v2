@@ -90,6 +90,22 @@ upgrade_order() {
     upgrade_services > out 2>&1 || die "$(tail -3 out)"
     equal "$(tr '\n' ' ' < steps)" "backup_database build_images generate_redis_credentials start_services wait_for_app_ready run_migrations remove_spare_keys clear_cache " "steps"
 }
+new_version_shown() {
+    # Runs the real copy commands. This container is thrown away, so it can use their folders.
+    local app=/var/www/html; mkdir -p $app/storage/app $app/database/migrations /live/storage/app /live/database/migrations
+    touch $app/artisan; echo new > $app/storage/app/version.json; echo old > /live/storage/app/version.json; echo key > /live/storage/app/eloquent_encryption
+    upgrade_stubs
+    docker() { case "$*" in *"volume inspect"*) return 1 ;; *"ps -aq app"*) echo id ;; inspect*Mounts*) echo volume ;; inspect*) echo image ;; *:/live*) sh -c "${@: -1}" ;; esac; }
+    upgrade_services > out 2>&1 || die "$(tail -3 out)"
+    equal "$(cat /live/storage/app/version.json)" new "version after an upgrade"
+    equal "$(cat /live/storage/app/eloquent_encryption)" key "encryption key after an upgrade"
+
+    mkdir -p in/storage/app in/migrations; echo old > in/storage/app/version.json; echo key > in/storage/app/eloquent_encryption; touch in/migrations/2016_create_oauth_x.php; tar -C in -cf files.tar .
+    docker() { case "$*" in *"/tmp/in/storage"*) sh -c "${@: -1}" ;; esac; }; chown() { :; }; useradd serviceuser 2>/dev/null
+    (cd $app && import_files "$DIR_TEST") > out 2>&1 || die "$(tail -3 out)"
+    equal "$(cat $app/storage/app/version.json)" new "version after a move"
+    equal "$(cat $app/storage/app/eloquent_encryption)" key "encryption key after a move"
+}
 upgrade_without_backup() {
     upgrade_stubs; BROKEN=backup_database
     ! upgrade_services > out 2>&1 || die "it reported success"
@@ -205,6 +221,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     scenario "Given settings of an old server, when they are imported, then keys stay and the webhook secret is new" imported_settings
     scenario "Given a chain that is behind, when its status is checked, then it does not count as synced" chain_is_synced
     scenario "Given an old install, when it is upgraded, then the backup comes first and the key cleanup after the migration" upgrade_order
+    scenario "Given an old install, when it is upgraded or moved, then it shows the new version and keeps its keys" new_version_shown
     scenario "Given a backup that fails, when upgrading, then nothing is changed" upgrade_without_backup
     scenario "Given a key cleanup that fails, when upgrading, then the upgrade still finishes" upgrade_cleanup_fails
     scenario "Given a running server, when it is exported, then it stops and the file is encrypted and complete" export_works
