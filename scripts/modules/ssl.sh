@@ -42,6 +42,8 @@ renew_ssl_certificate() {
 }
 
 setup_auto_renewal() {
+    # Minimal servers do not have cron
+    command -v crontab >/dev/null || { apt-get update && apt-get install -y cron; } || return 1
     echo_info "Setting up automatic certificate renewal..."
 
     # nginx only stops when a certificate is really due

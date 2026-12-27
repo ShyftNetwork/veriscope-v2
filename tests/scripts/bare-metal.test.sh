@@ -98,6 +98,9 @@ certificate_renewal() {
     setup_auto_renewal > /dev/null; setup_auto_renewal > /dev/null
     equal "$(grep -c renew-veriscope-ssl cron)" 1 "renewal entries after two runs"
     has "$(cat cron)" my-own-job
+    unset -f crontab; apt-get() { echo "apt-get $*" >> "$DIR_TEST/apt"; [ "$1" = update ]; }
+    ! (PATH=/nowhere; setup_auto_renewal) > /dev/null 2>&1 || die "it went on without cron"
+    has "$(cat apt)" "install -y cron"
     bash -n /usr/local/bin/renew-veriscope-ssl.sh || die "not valid"
     has "$(sed -n '/^full_install()/,/^}/p' "$REPO/scripts/setup-vasp.sh")" setup_auto_renewal
 }
